@@ -203,7 +203,7 @@ def show_window(window, show):
 def on_screen(x, y, width, height, screen):
     """(x, y) pulled back so a width x height window stays on the desktop (a monitor was unplugged, dragged too far).
     Exactly where the user dragged it otherwise, also over the taskbar."""
-    # ponytail: the box around all monitors, so a gap between monitors of different sizes counts as on screen
+    # The box around all monitors, so a gap between monitors of different sizes counts as on screen
     left, top, w, h = screen
     return max(left, min(x, left + w - width)), max(top, min(y, top + h - height))
 
@@ -320,7 +320,7 @@ def visual_order(line):
     Windows orders the letters inside a piece, but given a whole line, lays it out left to right (or word by word, in a
     font without Hebrew or Arabic, where Tk splits the line by font), so the words and punctuation came out in the
     wrong order. The share of letters covers a wrapped row of a Hebrew caption that starts with a Latin word."""
-    # ponytail: not the full Unicode bidi algorithm (brackets aren't mirrored; a left-to-right line keeps an
+    # Not the full Unicode bidi algorithm (brackets aren't mirrored; a left-to-right line keeps an
     # embedded right-to-left phrase's words in typed order; "ה-iPhone" stays one piece in typed order). Enough for
     # whole Hebrew or Arabic captions.
     letters = re.findall(r"[^\W\d_]", line)
@@ -1004,7 +1004,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
                 c = CAPTION_COLORS.get(style.get(key), default)
                 return "#FE00FE" if c.upper() == transparency_color.upper() else c
 
-            self.cc_small_caps = style.get("captionFont") == "Small Capitals"  # ponytail: all capitals a size smaller
+            self.cc_small_caps = style.get("captionFont") == "Small Capitals"  # all capitals a size smaller
             family = next((f for f in CAPTION_FONTS.get(style.get("captionFont"), CAPTION_FONTS["Proportional Sans-Serif"])
                            if f in families), "Arial")
             self.cc_font.configure(family=family, size=round(font_size * percent("captionSize", 100, 50, 400)
@@ -1645,7 +1645,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
         if getattr(self, "cc_paused", False):  # a line finished after Stop, from sound heard before it: not shown
             return
         if seq is not None:
-            if seq < self._chat_seq:  # ponytail: a line that finished after a newer one is skipped, not reordered
+            if seq < self._chat_seq:  # a line that finished after a newer one is skipped, not reordered
                 return  # (the chatbox shows one message: an older one last would hide the newest)
             self._chat_seq = seq
         try:
