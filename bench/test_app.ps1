@@ -1,6 +1,7 @@
 # Offline check that the app window builds: the XAML parses, startup runs without an error, Help draws README.md,
-# and the theme and tab switches work. Before and after the engine's install. Runs a temp copy of the app (never the
-# real folder, settings or shortcuts) and never shows the window. update.ps1 checks only that scripts parse, so this
+# the theme and tab switches work, and questions and tooltips draw in the theme. Before and after the engine's install.
+# Runs a temp copy of the app (never the real folder, settings or shortcuts) and never shows the window (its questions
+# open off screen). update.ps1 checks only that scripts parse, so this
 # is what keeps a release that can't open from reaching auto-update.
 # usage: powershell -File bench/test_app.ps1
 $app = Resolve-Path "$PSScriptRoot\.."
@@ -15,8 +16,11 @@ foreach ($installed in $false, $true) {
     Copy-Item -LiteralPath "$app\app\captions.ps1", "$app\app\Profiles", "$app\app\fonts" -Destination $root -Recurse
     [IO.File]::WriteAllLines("$root\glossary.txt", [string[]]"Mine = Mine$([char]0xE9)", [Text.Encoding]::Default)  # saved as ANSI
     $null = New-Item -ItemType Directory "$root\.update-backup"; Set-Content -LiteralPath "$root\.update-done" -Value "9.9.9"  # an older updater just ran
-    Set-Content -LiteralPath "$root\app-settings.json" -Value '{"autoUpdate": false}'  # no update check from the copy
+    # no update check from the copy; a look chosen in 1.7.0 or older (saved as "theme") gives way to Dark, a newer one stays
+    $look = if ($installed) { '"look": "Light"' } else { '"theme": "Light"' }
+    Set-Content -LiteralPath "$root\app-settings.json" -Value "{`"autoUpdate`": false, $look}"
     $s = [IO.File]::ReadAllText("$app\CaptionsApp.ps1")
+    if ($s -match '\[Windows\.MessageBox\]::Show\(\$win') { Fail "a question uses a system message box, which stays light in Dark: use Ask" }
     $patches = @(
         @('if ($PSScriptRoot -like "$([IO.Path]::GetTempPath())*")', 'if ($false)'),  # the copy is in the temp folder
         @('"Local\PrivateCaptionsApp"', '"Local\PrivateCaptionsAppTest"'),          # an open app doesn't stop the test
@@ -24,6 +28,10 @@ foreach ($installed in $false, $true) {
           'trap { "$_ $($_.InvocationInfo.PositionMessage)" | Set-Content "$PSScriptRoot\fail.txt"; break }'),
         @('try { Build-Exe } catch {}', ''),                                            # test_exe.ps1 checks that
         @('[void]$win.ShowDialog()', @'
+$want = if (Engine-Installed) { "Light" } else { "Dark" }  # the run's settings file, above
+if ($script:look -ne $want -or $script:dark -ne ($want -eq "Dark")) { throw "opened $script:look (dark: $script:dark), not $want" }
+Save-Settings
+if ((Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json).look -ne $want) { throw "the look is saved where it isn't read: $(Get-Content -LiteralPath $settingsFile -Raw)" }
 Show-Help $true
 if ($helpBody.Children.Count -lt 10) { throw "Help has $($helpBody.Children.Count) parts" }
 Show-Help $false
@@ -110,6 +118,51 @@ if ($icons.Count -lt 20) { throw "only $($icons.Count) icons found on the three 
 if ($read) { throw "a screen reader is read $($read.Count) of $($icons.Count) icons: $(($read | ForEach-Object { '{0:X}' -f [int]$_.Text[0] }) -join ' ')" }
 if ($stops) { throw "Tab stops on $($stops.Count) icons" }
 if ([Windows.Automation.AutomationProperties]::GetName($win.FindName("HelpBack")) -ne "Back to settings") { throw "the Back button (an arrow and Back) doesn't say where it goes" }
+# questions draw in the theme and answer as a message box did: the button picked; Esc and the X give the last one
+$win.Left, $win.Top = -5000, -5000; $null = (New-Object Windows.Interop.WindowInteropHelper $win).EnsureHandle()  # an owner, off screen
+$answer = [Action]{  # runs inside the question's ShowDialog: notes what it shows, then answers as a person would
+    $d = @($win.OwnedWindows)[0]
+    if (-not $d) { $script:seen = "no question open"; return }
+    try {
+        $buttons = @($d.Content.Children[1].Children)
+        $script:seen = "$($d.Background)/$($d.Foreground) $($d.Content.Children[0].Text) $(($buttons | ForEach-Object { "$($_.Content)$(if ($_.IsDefault) { '*' })" }) -join '/')"
+        if ($script:pick -eq "Esc") {
+            $k = New-Object Windows.Input.KeyEventArgs ([Windows.Input.Keyboard]::PrimaryDevice, [Windows.PresentationSource]::FromVisual($d), 0, [Windows.Input.Key]::Escape)
+            $k.RoutedEvent = [Windows.Input.Keyboard]::PreviewKeyDownEvent; $d.RaiseEvent($k)
+        } elseif ($script:pick -eq "X") { $d.Close() }
+        else {
+            $b = $buttons | Where-Object { "$($_.Content)" -eq $script:pick }
+            if ($b) { $b.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) } else { $script:seen += " (no $script:pick)" }
+        }
+        $script:seen += " open:$($d.IsVisible)"
+    } finally { if ($d.IsVisible) { $d.Close() } }
+}
+function Answer($pick) { $script:pick, $script:seen = $pick, "never asked"; $null = $win.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, $answer) }
+$theme = "$($win.Resources['T_Bg'])/$($win.Resources['T_Text'])"
+$got = foreach ($c in @("Yes", "YesNo"), @("No", "YesNo"), @("Esc", "YesNoCancel"), @("X", "YesNo"), @("X", "OK")) {
+    Answer $c[0]; $a = Ask "Sure?" $c[1]; "$($c[0]) -> $a = $script:seen" }
+$expect = "Yes -> Yes = $theme Sure? Yes*/No open:False; No -> No = $theme Sure? Yes*/No open:False; " +
+          "Esc -> Cancel = $theme Sure? Yes*/No/Cancel open:False; X -> No = $theme Sure? Yes*/No open:False; X -> OK = $theme Sure? OK* open:False"
+if (($got -join "; ") -ne $expect) { throw "questions answered: $($got -join '; ')" }
+$script:closed = $false; $win.Add_Closed({ $script:closed = $true })
+Answer "Cancel"; $win.Close()  # unsaved words (above): Cancel keeps the window
+if ($script:closed -or $script:seen -ne "$theme Save your words before closing? Yes*/No/Cancel open:False") { throw "closing: $script:seen, closed: $script:closed" }
+# tooltips too (Windows draws them light): a color swatch's, in both themes
+$tip = $win.FindName("captionColor").Children[0].ToolTip
+$tips = foreach ($i in 1, 2) { Set-Theme (-not $script:dark); "$($tip.Content): $($tip.Background)/$($tip.Foreground)"; "White: $($win.Resources['T_Track'])/$($win.Resources['T_Text'])" }
+if ($tips[0] -ne $tips[1] -or $tips[2] -ne $tips[3] -or $tips[0] -eq $tips[2]) { throw "tooltips (shown; wanted, per theme): $($tips -join '; ')" }
+# and the text boxes' right-click menus: their items act on their own box, in the theme's colors in both themes
+$words = $win.FindName("Words")
+$items = foreach ($b in $words, $logBox) { (@($b.ContextMenu.Items) | ForEach-Object {
+    "$($_.Header)$(if ($_.CommandTarget -ne $b) { '?' })$(if (-not $_.Style -or $_.Style -ne $win.Resources[[Windows.Controls.MenuItem]]) { '!' })" }) -join '/' }
+if (($items -join '; ') -ne "Cut/Copy/Paste/Select All; Copy/Select All") { throw "menus: $($items -join '; ')" }
+$m = $words.ContextMenu
+$menus = foreach ($i in 1, 2) { Set-Theme (-not $script:dark); "$($m.Background)/$($m.Foreground)/$($m.Items[0].Foreground)"; "$($win.Resources['T_Card'])/$($win.Resources['T_Text'])/$($win.Resources['T_Text'])" }
+if ($menus[0] -ne $menus[1] -or $menus[2] -ne $menus[3] -or $menus[0] -eq $menus[2]) { throw "menus (shown; wanted, per theme): $($menus -join '; ')" }
+$words.Select(0, 0)
+[Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($m.Items[3]).GetPattern("Invoke").Invoke()  # click Select All
+$win.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::Background)  # a menu item acts after the next render
+if (-not $words.Text -or $words.SelectedText -ne $words.Text) { throw "menus: Select All selected '$($words.SelectedText)' of '$($words.Text)'" }
 Set-Content "$PSScriptRoot\ok.txt" "ok"
 '@))
     if ($installed) { $patches += , @('function Engine-Installed { Test-Path -LiteralPath "audioWhisper\audioWhisper.exe" }', 'function Engine-Installed { $true }') }
