@@ -125,6 +125,7 @@ $version = "$(Get-Content -LiteralPath 'version.txt' -ErrorAction SilentlyContin
 $script:updater = $null   # update.ps1 process this window started
 $script:updateApply = $false
 $script:applied = $null   # the version auto-update already tried (once per version and session)
+$script:updateNow = $false  # Update now was pressed: the tick installs the update once captions are off
 $updated = "$(Get-Content -LiteralPath '.update-done' -ErrorAction SilentlyContinue)".Trim()  # left by the update that reopened us
 Remove-Item -LiteralPath ".update-done" -ErrorAction SilentlyContinue
 if ($updated) { Remove-Item -LiteralPath ".update-backup" -Recurse -Force -ErrorAction SilentlyContinue }  # updaters before 1.5.2 left it
@@ -1137,7 +1138,7 @@ $script:managed = @("Hushsub Translate", "Private Captions" | ForEach-Object {  
 $autoUpdate.IsChecked = -not $script:managed -and -not ($saved -and $saved.autoUpdate -eq $false)
 if ($script:managed) { $autoUpdate.IsEnabled = $false; $updateButton.Visibility = "Collapsed" }
 $autoUpdate.Add_Click({ Save-Settings; Show-About; if ($autoUpdate.IsChecked) { Start-Update $false } })
-$updateButton.Add_Click({ Start-Update ($updateButton.Content -eq "Update now") })
+$updateButton.Add_Click({ if ($updateButton.Content -eq "Update now") { $script:updateNow = $true; & $tick } else { Start-Update $false } })
 if ($autoUpdate.IsChecked) { Start-Update $false }
 
 # Downloaded models: size, unfinished ones, Remove (while no engine runs: it may be using or downloading them)
@@ -1626,26 +1627,29 @@ $tick = {
     }
     Set-Status $title $text
 
-    # updates: checked daily; with auto-update on, a newer version installs once captions are off
+    # updates: checked daily; a newer version installs once captions are off, with auto-update on or after Update now
     $latest = "$(Get-Content -LiteralPath '.update-latest' -ErrorAction SilentlyContinue)".Trim()
     $newer = $latest -and $(try { [version]$latest -gt [version]$version } catch { $false })
-    # a paused engine keeps the GPU awake (no sleep, battery): it closes after a minute off, or for an update. Not
-    # while it still loads: the first start converts its model for minutes, and closing would throw that away
+    $wantUpdate = $newer -and ($script:updateNow -or ($autoUpdate.IsChecked -and $script:applied -ne $latest))
+    # a paused engine keeps the GPU awake (no sleep, battery): it closes after a minute off, or for an update that is
+    # about to install (a newer version alone leaves it loaded, so Start still resumes at once). Not while it still
+    # loads: the first start converts its model for minutes, and closing would throw that away
     if ($paused -and -not (Test-Path -LiteralPath ".captions-ready")) { $script:pausedAt = [DateTime]::Now }
-    if ($paused -and -not $script:stopping -and ($newer -or ([DateTime]::Now - $script:pausedAt).TotalMinutes -ge 1)) { Stop-Captions }
+    if ($paused -and -not $script:stopping -and ($wantUpdate -or ([DateTime]::Now - $script:pausedAt).TotalMinutes -ge 1)) { Stop-Captions }
     $busy = $open -or $engine -or $installing
     if ($autoUpdate.IsChecked -and ++$script:updateTicks % 86400 -eq 0) { Start-Update $false }
-    if ($autoUpdate.IsChecked -and $newer -and -not $busy -and -not $updating -and $script:applied -ne $latest) { $script:applied = $latest; Start-Update $true; $updating = $true }
+    if ($wantUpdate -and -not $busy -and -not $updating) { $script:applied = $latest; $script:updateNow = $false; Start-Update $true; $updating = $true }
     $err = if ($script:updater -and -not $updating) { "$(Get-Content -LiteralPath '.update-error.txt' -Raw -ErrorAction SilentlyContinue)".Trim() }
     $updateText.Text = if ($script:managed) { "Version $version. Updates are managed by your organization." }
         elseif ($updating) { if ($script:updateApply -and $newer) { "Updating to $latest..." } else { "Checking for updates..." } }
         elseif ($err) { "Version $version. $err" }
-        elseif ($newer) { "Version $latest is available" + $(if ($busy) { ": it installs once captions are off." } else { "." }) }
+        elseif ($newer) { "Version $latest is available" + $(if ($wantUpdate -and $busy) { ": it installs once captions are off." } else { "." }) }
         elseif ($updated) { "Updated to $version." }
         elseif ($latest) { "Version $version is up to date." }
         else { "Version $version." }
     $updateButton.Content = if ($newer) { "Update now" } else { "Check for updates" }
-    $updateButton.IsEnabled = -not $updating -and -not ($newer -and $busy)
+    # Update now: also while the engine only waits paused (the press closes it); not twice, and not under running captions
+    $updateButton.IsEnabled = -not $updating -and -not ($newer -and ($script:updateNow -or ($busy -and -not $paused)))
 }
 & $tick
 # An error in a handler must not close the window (WPF ends the app on one) or stop the timer (WPF schedules the next

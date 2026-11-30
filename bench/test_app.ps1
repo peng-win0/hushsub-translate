@@ -63,7 +63,36 @@ if (Engine-Installed) {  # Stop pauses the engine; after a failed start ("Press 
     if (-not $script:stopping) { throw "Stop after a failed start left its console open: Start would only resume it" }
     $script:stopping = $null; Remove-Item -LiteralPath "$PSScriptRoot\.captions-failed"
 }
-function Ours-Open { $false }  # nothing to stop as the test ends
+# a paused engine stays loaded while a newer version is only known (Start resumes at once); it closes for an update
+# that is about to install: auto-update on, or Update now pressed. The update itself is a stand-in: nothing goes online
+function Start-Update($apply) { $script:updateRan = "$apply" }
+$pressUpdate = { $updateButton.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+Set-Content -LiteralPath "$PSScriptRoot\.captions-paused", "$PSScriptRoot\.captions-ready" -Value ""
+Set-Content -LiteralPath "$PSScriptRoot\.update-latest" -Value "99.0.0"
+& $tick
+if ($script:stopping) { throw "a newer version closed the paused engine though no update installs" }
+if ($updateButton.Content -ne "Update now" -or -not $updateButton.IsEnabled) { throw "Update now can't be pressed while the engine only waits paused" }
+if ($updateText.Text -ne "Version 99.0.0 is available.") { throw "with auto-update off the window says: $($updateText.Text)" }
+Remove-Item -LiteralPath "$PSScriptRoot\.captions-paused"
+& $tick
+if ($updateButton.IsEnabled) { throw "Update now can be pressed under running captions" }
+Set-Content -LiteralPath "$PSScriptRoot\.captions-paused" -Value ""
+$autoUpdate.IsChecked = $true
+& $tick
+if (-not $script:stopping) { throw "auto-update left the paused engine open: the newer version never installs" }
+if ($script:updateRan) { throw "auto-update began with the engine still open" }
+$autoUpdate.IsChecked = $false; $script:stopping = $null
+& $pressUpdate
+if (-not $script:stopping) { throw "Update now left the paused engine open" }
+if ($script:updateRan) { throw "Update now began with the engine still open" }
+if ($updateButton.IsEnabled) { throw "Update now can be pressed twice" }
+if ($updateText.Text -ne "Version 99.0.0 is available: it installs once captions are off.") { throw "after Update now the window says: $($updateText.Text)" }
+function Ours-Open { $false }  # the engine has closed (and nothing is left to stop as the test ends)
+& $tick
+if ($script:updateRan -ne "True") { throw "Update now, pressed while paused, didn't install once the engine had closed" }
+$script:updateRan = $null
+& $tick
+if ($script:updateRan) { throw "one press of Update now installed twice" }
 # icons are decoration beside a label: on no page is a screen reader read their private-use characters, or Tab stopped on one
 function Drawn($e) { $e; for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($e); $i++) { Drawn ([Windows.Media.VisualTreeHelper]::GetChild($e, $i)) } }
 $icons = @{}; $stops = @()
