@@ -52,7 +52,12 @@ $g = Lines "$t\home\app\glossary.txt"
 Check ("$g" -eq "$mine NewWord = New") "glossary keeps the user's lines and adds only new words, not one the user turned off ($g)"
 Check (-not (Test-Path "$t\home\.update")) "temp folder cleaned"
 
+Remove-Item "$t\home\.update-done"  # written by an install: it must not come back
 $err = Run (Release "2.0.0" $false) "2.0.0"
-Check ("$(Lines "$t\home\app\glossary.txt")" -eq "$mine NewWord = New") "the same version again changes nothing"
+Check ("$(Lines "$t\home\app\glossary.txt")" -eq "$mine NewWord = New" -and -not (Test-Path "$t\home\.update-done")) "the same version again changes nothing"
+$err = Run (Release "1.5.0" $false) "1.5.0"
+Check (-not $err -and "$(Get-Content "$t\home\version.txt")" -eq "2.0.0" -and -not (Test-Path "$t\home\.update-done")) "a lower version is never installed ($err)"
+$err = Run (Release "10.0.0" $false) "10.0.0"  # as text, "10.0.0" sorts before "2.0.0"
+Check (-not $err -and "$(Get-Content "$t\home\version.txt")" -eq "10.0.0") "10.0.0 is newer than 2.0.0 and installs ($err)"
 Remove-Item $t -Recurse -Force
 "ALL PASSED"
