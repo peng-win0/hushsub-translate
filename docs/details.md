@@ -77,7 +77,7 @@ English, and 83% and 73% in Japanese. Japanese finished lines score 79.5% and 64
 ### App page
 
 - **Theme:** Dark (the default), Light, or System to follow Windows. After the update from 1.7.0 or older, the app
-  opens in Dark once; a theme picked after that stays. Questions and tooltips use the theme too. Windows contrast
+  opens in Dark once; a theme picked after that stays. Questions, tooltips and the text boxes' right-click menu use the theme too. Windows contrast
   themes always use their own colors.
 - **Listen to:**
   - Auto listens to the browser that is open when you press Start. If none or several are open, it listens to your

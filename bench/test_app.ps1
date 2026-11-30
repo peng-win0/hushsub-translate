@@ -151,6 +151,18 @@ if ($script:closed -or $script:seen -ne "$theme Save your words before closing? 
 $tip = $win.FindName("captionColor").Children[0].ToolTip
 $tips = foreach ($i in 1, 2) { Set-Theme (-not $script:dark); "$($tip.Content): $($tip.Background)/$($tip.Foreground)"; "White: $($win.Resources['T_Track'])/$($win.Resources['T_Text'])" }
 if ($tips[0] -ne $tips[1] -or $tips[2] -ne $tips[3] -or $tips[0] -eq $tips[2]) { throw "tooltips (shown; wanted, per theme): $($tips -join '; ')" }
+# and the text boxes' right-click menus: their items act on their own box, in the theme's colors in both themes
+$words = $win.FindName("Words")
+$items = foreach ($b in $words, $logBox) { (@($b.ContextMenu.Items) | ForEach-Object {
+    "$($_.Header)$(if ($_.CommandTarget -ne $b) { '?' })$(if (-not $_.Style -or $_.Style -ne $win.Resources[[Windows.Controls.MenuItem]]) { '!' })" }) -join '/' }
+if (($items -join '; ') -ne "Cut/Copy/Paste/Select All; Copy/Select All") { throw "menus: $($items -join '; ')" }
+$m = $words.ContextMenu
+$menus = foreach ($i in 1, 2) { Set-Theme (-not $script:dark); "$($m.Background)/$($m.Foreground)/$($m.Items[0].Foreground)"; "$($win.Resources['T_Card'])/$($win.Resources['T_Text'])/$($win.Resources['T_Text'])" }
+if ($menus[0] -ne $menus[1] -or $menus[2] -ne $menus[3] -or $menus[0] -eq $menus[2]) { throw "menus (shown; wanted, per theme): $($menus -join '; ')" }
+$words.Select(0, 0)
+[Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($m.Items[3]).GetPattern("Invoke").Invoke()  # click Select All
+$win.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::Background)  # a menu item acts after the next render
+if (-not $words.Text -or $words.SelectedText -ne $words.Text) { throw "menus: Select All selected '$($words.SelectedText)' of '$($words.Text)'" }
 Set-Content "$PSScriptRoot\ok.txt" "ok"
 '@))
     if ($installed) { $patches += , @('function Engine-Installed { Test-Path -LiteralPath "audioWhisper\audioWhisper.exe" }', 'function Engine-Installed { $true }') }

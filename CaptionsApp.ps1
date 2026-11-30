@@ -568,6 +568,37 @@ $xaml = @'
     <Style x:Key="Tip" TargetType="ToolTip">
       <Setter Property="Background" Value="__Track__"/><Setter Property="Foreground" Value="__Text__"/><Setter Property="BorderBrush" Value="__Stroke__"/>
     </Style>
+    <!-- the text boxes' right-click menu, drawn like a dropdown's (Windows draws its own light) -->
+    <Style x:Key="Menu" TargetType="ContextMenu">
+      <Setter Property="Background" Value="__Card__"/><Setter Property="Foreground" Value="__Text__"/><Setter Property="BorderBrush" Value="__Stroke__"/>
+      <Setter Property="HasDropShadow" Value="False"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="ContextMenu">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8"
+                  Padding="0,6" Margin="0,0,10,10" MinWidth="180">
+            <Border.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.3"/></Border.Effect>
+            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style TargetType="MenuItem">
+      <Setter Property="Foreground" Value="__Text__"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="MenuItem">
+          <Border x:Name="B" Background="Transparent" Padding="16,0" Height="36">
+            <DockPanel VerticalAlignment="Center">
+              <TextBlock DockPanel.Dock="Right" Text="{TemplateBinding InputGestureText}" Foreground="__Sub__" Margin="32,0,0,1"/>
+              <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" Margin="0,0,0,1"/>
+            </DockPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="__Hover__"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.38"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
     <Style TargetType="ScrollBar">
       <Setter Property="Width" Value="6"/><Setter Property="MinWidth" Value="6"/><Setter Property="Margin" Value="0,4,3,4"/>
       <Setter Property="Template"><Setter.Value>
@@ -981,6 +1012,13 @@ function Ask($text, $buttons = "YesNo") {
     $d.Add_PreviewKeyDown({ param($s, $e) if ($e.Key -eq "Escape") { $s.Close() } })
     [void]$d.ShowDialog()
     $d.Tag
+}
+# the text boxes' right-click menu in the theme: a menu opens outside the window, so it brings the theme along
+foreach ($box in $win.FindName("Words"), $logBox) {
+    $box.ContextMenu = New-Object Windows.Controls.ContextMenu -Property @{ Resources = $win.Resources; Style = $win.Resources["Menu"] }
+    foreach ($c in $(if ($box.IsReadOnly) { "Copy", "SelectAll" } else { "Cut", "Copy", "Paste", "SelectAll" })) {
+        [void]$box.ContextMenu.Items.Add((New-Object Windows.Controls.MenuItem -Property @{ Command = [Windows.Input.ApplicationCommands]::$c; CommandTarget = $box }))
+    }
 }
 
 # GPU use (and the graphics card)
