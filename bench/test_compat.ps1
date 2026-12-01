@@ -142,3 +142,9 @@ foreach ($doc in ".github\workflows\tests.yml", "docs\runbook.md") {
     }
 }
 "test lists ok"
+
+# The runbook names the ruff version CI installs: with a stale one, the lint run here isn't the lint CI runs
+$pin = [regex]::Match([IO.File]::ReadAllText("$PSScriptRoot\..\.github\workflows\tests.yml"), 'ruff==(\d+\.\d+\.\d+)').Groups[1].Value
+$named = @([regex]::Matches([IO.File]::ReadAllText("$PSScriptRoot\..\docs\runbook.md"), 'ruff[ @](\d+\.\d+\.\d+)') | ForEach-Object { $_.Groups[1].Value })
+if (-not $pin -or $named.Count -lt 2 -or ($named | Where-Object { $_ -ne $pin })) { Fail "the runbook's ruff ($($named -join ', ')) is not CI's ($pin)" }
+"lint version ok"
