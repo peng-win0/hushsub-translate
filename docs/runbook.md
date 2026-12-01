@@ -22,7 +22,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_zip.ps1
 ruff check Plugins bench
 ```
 
-CI pins ruff 0.17.3. If you don't have it installed, `uvx ruff@0.17.3 check Plugins bench` runs that same version (it
+CI pins ruff 0.17.6. If you don't have it installed, `uvx ruff@0.17.6 check Plugins bench` runs that same version (it
 downloads ruff the first time).
 
 Scripts must parse in Windows PowerShell 5.1 and be plain ASCII; CI checks both. The plugin runs on the engine's
