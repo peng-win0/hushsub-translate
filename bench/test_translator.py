@@ -140,4 +140,89 @@ b = Stub(None, show_once_bad, None, upgrade=False)
 b.submit(1, "P", True, JA); b.submit(2, "Q", True, JA)
 wait(lambda: bad)
 assert bad == {2: "T:Q"}, bad
+
+
+class Quick(Both):  # Fast mode with a fast pass that takes no time: the test decides what waits for what
+    def _fast_translate(self, text, src):
+        return "T:" + text
+
+
+def queued(translator):
+    with translator.cv:
+        return len(translator.upgrades)
+
+
+def outrun(fast_works):
+    """Speech outruns the good pass: it still holds line 1 while lines 2 to 4 pass the fast worker."""
+    holding, release, order = threading.Event(), threading.Event(), []
+
+    class Behind(Quick):
+        def _fast_translate(self, text, src):
+            return "T:" + text if fast_works else None
+
+        def _lfm2_translate(self, text, trg):
+            if text == "W1":
+                holding.set()
+                release.wait(5)
+            return "L:" + text
+
+    s = Behind(None, None, lambda seq, x: order.append((seq, x)), upgrade=True)
+    s.submit(1, "W1", True, JA)
+    assert holding.wait(5), "the good pass never took line 1"
+    for i in (2, 3, 4):
+        s.submit(i, f"W{i}", True, JA)
+    wait(lambda: order or queued(s) == 3)
+    assert not order, f"a later line showed before line 1: {order}"
+    release.set()
+    wait(lambda: len(order) == 4)
+    return order
+
+
+got = outrun(True)  # in order, and caught up: line 2 had two more behind it, so it shows its fast text
+assert got == [(1, "L:W1"), (2, "T:W2"), (3, "L:W3"), (4, "L:W4")], f"out of order, or not caught up: {got}"
+got = outrun(False)  # no fast text to fall back on: every line still gets the good pass
+assert got == [(1, "L:W1"), (2, "L:W2"), (3, "L:W3"), (4, "L:W4")], f"no fast text, but no good pass: {got}"
+
+
+def late_line_first(loads):
+    """The fast worker is still showing late line 1 when the good pass finishes loading, or fails to."""
+    in_show, go, seen = threading.Event(), threading.Event(), []
+
+    class Loading(Quick):
+        def _load_lfm2(self):
+            in_show.wait(5)
+            return object() if loads else None
+
+    def show(seq, text):
+        if seq == 1:
+            in_show.set()
+            go.wait(5)
+        seen.append(seq)
+
+    late = Loading(None, None, show, upgrade=True)
+    for i in (1, 2, 3):
+        late.submit(i, f"X{i}", True, JA)  # the third one makes line 1 late: it shows its fast text
+    assert in_show.wait(5), "line 1 never showed"
+    time.sleep(0.3)  # time for a later line to slip past it
+    go.set()
+    wait(lambda: len(seen) == 3)
+    assert seen == [1, 2, 3], f"good pass {'loaded' if loads else 'failed to load'}, lines out of order: {seen}"
+
+
+late_line_first(True)
+late_line_first(False)
+
+after_bad = []
+
+
+def show_bad_first(seq, x):  # as show_once_bad, on the good pass's thread
+    if seq == 1:
+        raise RuntimeError("display failed")
+    after_bad.append(seq)
+
+
+e = Quick(None, None, show_bad_first, upgrade=True)
+e.submit(1, "Y1", True, JA); e.submit(2, "Y2", True, JA)
+wait(lambda: after_bad)
+assert after_bad == [2], after_bad
 print("OK")

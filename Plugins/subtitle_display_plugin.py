@@ -657,6 +657,7 @@ class PluginTranslator:
         self.draft = None  # newest (seq, text, src) live-line draft; older ones are skipped
         self.finals = deque()  # (seq, text, src) finals waiting for the fast pass
         self.upgrades = deque()  # (seq, fast_text, text, src) finals waiting for the good pass
+        self.showing = False  # a thread took lines off self.upgrades and hasn't shown them yet: no other may take any
         self.spoken = None  # spoken "Auto": the language Whisper heard last (else the profile's src_lang)
         self.recent = {}  # source -> translation of the last few drafts; ~half of finals equal the last draft
         self.inflight = None  # source text the draft worker is translating right now
@@ -880,12 +881,15 @@ class PluginTranslator:
                 queued = self.upgrade  # read under the lock: the good pass may have just given up
                 if queued:  # the good pass shows this line
                     self.upgrades.append((seq, out, text, src))
-                    # Falling behind: older finals show their fast text (never skip one that has none).
-                    while len(self.upgrades) > 2 and self.upgrades[0][1] is not None:
+                    # Falling behind: older finals show their fast text (never skip one that has none). Not while
+                    # another thread holds an earlier line: these would show above it (_good_loop catches up then).
+                    while not self.showing and len(self.upgrades) > 2 and self.upgrades[0][1] is not None:
                         late.append(self.upgrades.popleft()[:2])
+                    if late:
+                        self.showing = True
                     self.cv.notify_all()
-            for late_seq, fast_text in late:
-                self.upgrade_final(late_seq, fast_text)
+            if late:
+                self._show_queued(late)
             if not queued:
                 self.show_final(seq, out or text)  # no translation: show the source text
         elif out:
@@ -904,11 +908,23 @@ class PluginTranslator:
         # The good pass didn't load: stop queueing finals for it. Finals already waiting show their fast text (or
         # their source text, if the fast pass failed on them too) instead of never appearing.
         with self.cv:
+            while self.showing:  # the fast worker is showing an earlier line
+                self.cv.wait()
             self.upgrade = False
             left = [(seq, fast_text or text) for seq, fast_text, text, _ in self.upgrades]
             self.upgrades.clear()
-        for seq, text in left:
-            self.upgrade_final(seq, text)
+        self._show_queued(left)  # nothing queues from here on, so no thread waits for these
+
+    def _show_queued(self, lines):
+        """Shows (seq, text) lines taken off self.upgrades, then lets the other thread take lines again."""
+        for seq, text in lines:
+            try:
+                self.upgrade_final(seq, text)
+            except Exception:  # an error showing one line must not drop the rest, or leave self.showing set
+                traceback.print_exc()
+        with self.cv:
+            self.showing = False
+            self.cv.notify_all()
 
     def _good_loop(self):
         started = time.time()
@@ -934,18 +950,17 @@ class PluginTranslator:
             traceback.print_exc()
         while True:
             with self.cv:
-                while not self.upgrades:
+                while not self.upgrades or self.showing:
                     self.cv.wait()
                 seq, fast_text, text, src = self.upgrades.popleft()
+                self.showing = True  # until this line shows, the fast worker shows none of the later ones
+                behind = len(self.upgrades) >= 2 and fast_text is not None  # falling behind: its fast text will do
             try:
-                good = translate(text, src)
+                good = "" if behind else translate(text, src)
             except Exception:
                 traceback.print_exc()
                 good = ""
-            try:
-                self.upgrade_final(seq, good or fast_text or text)  # nothing better: the fast text, else the source
-            except Exception:  # keep this thread alive (see _work_loop)
-                traceback.print_exc()
+            self._show_queued([(seq, good or fast_text or text)])  # nothing better: the fast text, else the source
 
 
 class SubtitleDisplayPlugin(Plugins.Base):
