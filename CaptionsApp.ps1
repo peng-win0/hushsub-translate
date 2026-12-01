@@ -217,7 +217,7 @@ function Pick-Mode($b, $gpu, $extraFreeGB = 0) {
 function Save-Settings {
     $all = @{ budget = $script:budget; browser = $script:browser; live = [bool]$live.IsChecked; running = $script:running
               showOriginal = [bool]$showOriginal.IsChecked; vrchatChatbox = [bool]$chatbox.IsChecked
-              spoken = $script:spoken; captions = $script:captionLang; autoUpdate = [bool]$autoUpdate.IsChecked; theme = $script:look }
+              spoken = $script:spoken; captions = $script:captionLang; autoUpdate = [bool]$autoUpdate.IsChecked; look = $script:look }
     foreach ($k in $script:style.Keys) { $all[$k] = $script:style[$k] }
     $all | ConvertTo-Json | Set-Content -LiteralPath $settingsFile
 }
@@ -325,7 +325,7 @@ function Caption-Language {
 
 # ---------- Look: Google's Material 3 (the colors of Gmail, Drive, Gemini), light or dark ----------
 $looks = [ordered]@{ System = "System"; Light = "Light"; Dark = "Dark" }
-$script:look = Saved theme $looks.Keys "Dark"
+$script:look = Saved look $looks.Keys "Dark"  # Dark for everyone: what 1.7.0 and older saved (as "theme") isn't read, so every copy opens Dark once
 function Want-Dark {  # System = Windows' app mode, followed live
     if ($script:look -ne "System") { return $script:look -eq "Dark" }
     (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" -ErrorAction SilentlyContinue).AppsUseLightTheme -eq 0
@@ -560,6 +560,41 @@ $xaml = @'
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="F" Property="Visibility" Value="Visible"/></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="R" Property="Opacity" Value="0.38"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <!-- tooltips in the theme's colors (Windows draws them light) -->
+    <Style x:Key="Tip" TargetType="ToolTip">
+      <Setter Property="Background" Value="__Track__"/><Setter Property="Foreground" Value="__Text__"/><Setter Property="BorderBrush" Value="__Stroke__"/>
+    </Style>
+    <!-- the text boxes' right-click menu, drawn like a dropdown's (Windows draws its own light) -->
+    <Style x:Key="Menu" TargetType="ContextMenu">
+      <Setter Property="Background" Value="__Card__"/><Setter Property="Foreground" Value="__Text__"/><Setter Property="BorderBrush" Value="__Stroke__"/>
+      <Setter Property="HasDropShadow" Value="False"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="ContextMenu">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8"
+                  Padding="0,6" Margin="0,0,10,10" MinWidth="180">
+            <Border.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.3"/></Border.Effect>
+            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style TargetType="MenuItem">
+      <Setter Property="Foreground" Value="__Text__"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="MenuItem">
+          <Border x:Name="B" Background="Transparent" Padding="16,0" Height="36">
+            <DockPanel VerticalAlignment="Center">
+              <TextBlock DockPanel.Dock="Right" Text="{TemplateBinding InputGestureText}" Foreground="__Sub__" Margin="32,0,0,1"/>
+              <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" Margin="0,0,0,1"/>
+            </DockPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="__Hover__"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.38"/></Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value></Setter>
@@ -938,9 +973,12 @@ function Set-Theme($dark) {
     $t = Get-Theme $dark
     foreach ($k in $t.Keys) { $win.Resources["T_$k"] = [Windows.Media.BrushConverter]::new().ConvertFromString($t[$k]) }
     foreach ($k in "On", "Busy", "Off", "Bad") { $brush[$k] = $win.Resources["T_$k"] }
-    $h = (New-Object Windows.Interop.WindowInteropHelper $win).Handle
+    Frame-Colors $win
+}
+function Frame-Colors($w) {  # a window's title bar in the theme
+    $h = (New-Object Windows.Interop.WindowInteropHelper $w).Handle
     if ($h -eq [IntPtr]::Zero) { return }
-    $on = [int]$dark
+    $on = [int]$script:dark
     [void][W.Win]::DwmSetWindowAttribute($h, 20, [ref]$on, 4)  # dark title bar
     if (-not [Windows.SystemParameters]::HighContrast) {
         $bg = $win.Resources["T_Bg"].Color
@@ -949,6 +987,39 @@ function Set-Theme($dark) {
     }
 }
 Set-Theme $script:dark
+# A question in the theme (a system message box stays light in Dark), answered as one was: Enter is the first button,
+# Esc and the X the last (No, or Cancel when offered). Returns the button's name.
+function Ask($text, $buttons = "YesNo") {
+    $names = @(switch ($buttons) { "YesNo" { "Yes", "No" } "YesNoCancel" { "Yes", "No", "Cancel" } default { "OK" } })
+    $d = New-Object Windows.Window -Property @{ Owner = $win; Title = $win.Title; Icon = $win.Icon; Resources = $win.Resources; Tag = $names[-1]
+        SizeToContent = "WidthAndHeight"; ResizeMode = "NoResize"; WindowStartupLocation = "CenterOwner"; ShowInTaskbar = $false
+        FontFamily = $win.FontFamily; FontSize = $win.FontSize; UseLayoutRounding = $true }
+    $d.SetResourceReference([Windows.Window]::BackgroundProperty, "T_Bg")
+    $d.SetResourceReference([Windows.Window]::ForegroundProperty, "T_Text")
+    $row = New-Object Windows.Controls.StackPanel -Property @{ Orientation = "Horizontal"; HorizontalAlignment = "Right"; Margin = "0,24,0,0" }
+    foreach ($n in $names) {
+        $b = New-Object Windows.Controls.Button -Property @{ Content = $n; Tag = $n; Margin = "8,0,0,0"; IsDefault = $n -eq $names[0]
+                                                             Style = $win.Resources[$(if ($n -eq $names[0]) { "Accent" } else { "Standard" })] }
+        [Windows.Automation.AutomationProperties]::SetHelpText($b, $text)  # a screen reader reads the question with the button
+        $b.Add_Click({ param($s) $w = [Windows.Window]::GetWindow($s); $w.Tag = $s.Tag; $w.Close() })
+        [void]$row.Children.Add($b)
+    }
+    $d.Content = New-Object Windows.Controls.StackPanel -Property @{ Margin = "24,20,24,20" }
+    [void]$d.Content.Children.Add((New-Object Windows.Controls.TextBlock -Property @{ Text = $text; TextWrapping = "Wrap"; MaxWidth = 400; HorizontalAlignment = "Left" }))
+    [void]$d.Content.Children.Add($row)
+    [Windows.Input.FocusManager]::SetFocusedElement($d, $row.Children[0])
+    $d.Add_SourceInitialized({ param($s) Frame-Colors $s })
+    $d.Add_PreviewKeyDown({ param($s, $e) if ($e.Key -eq "Escape") { $s.Close() } })
+    [void]$d.ShowDialog()
+    $d.Tag
+}
+# the text boxes' right-click menu in the theme: a menu opens outside the window, so it brings the theme along
+foreach ($box in $win.FindName("Words"), $logBox) {
+    $box.ContextMenu = New-Object Windows.Controls.ContextMenu -Property @{ Resources = $win.Resources; Style = $win.Resources["Menu"] }
+    foreach ($c in $(if ($box.IsReadOnly) { "Copy", "SelectAll" } else { "Cut", "Copy", "Paste", "SelectAll" })) {
+        [void]$box.ContextMenu.Items.Add((New-Object Windows.Controls.MenuItem -Property @{ Command = [Windows.Input.ApplicationCommands]::$c; CommandTarget = $box }))
+    }
+}
 
 # GPU use (and the graphics card)
 $gpu = Get-Gpu
@@ -1056,7 +1127,7 @@ function Save-Words([string]$text, [switch]$Force) {
 }
 $win.FindName("WordsSave").Add_Click({ Save-Words $wordsBox.Text })
 $win.FindName("WordsClear").Add_Click({
-    if ($wordsBox.Text.Trim() -and [Windows.MessageBox]::Show($win, "Delete all your words? This can't be undone.", "Hushsub Translate", "YesNo") -ne "Yes") { return }
+    if ($wordsBox.Text.Trim() -and (Ask "Delete all your words? This can't be undone.") -ne "Yes") { return }
     $wordsBox.Text = ""; Save-Words ""
 })
 $wordsBox.Add_TextChanged({ $wordsNote.Text = "" })
@@ -1091,13 +1162,15 @@ foreach ($k in $styleOptions.Keys) {
                                                                     Background = [Windows.Media.BrushConverter]::new().ConvertFromString($colors[$r.Tag]) }
             $swatch.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, "T_Sub")
             [Windows.Automation.AutomationProperties]::SetName($r, $r.Tag)
-            $r.ToolTip, $r.Content = $r.Tag, $swatch
+            # a tooltip opens outside the window, so it brings the theme along (or Windows draws it light)
+            $r.ToolTip = New-Object Windows.Controls.ToolTip -Property @{ Content = $r.Tag; Resources = $win.Resources; Style = $win.Resources["Tip"] }
+            $r.Content = $swatch
         }
     }
 }
 $win.FindName("StyleReset").Add_Click({
     if (@($styleOptions.Keys | Where-Object { $script:style[$_] -ne $styleOptions[$_].Default }) -and
-        [Windows.MessageBox]::Show($win, "Reset all caption style options to the default?", "Hushsub Translate", "YesNo") -ne "Yes") { return }
+        (Ask "Reset all caption style options to the default?") -ne "Yes") { return }
     foreach ($k in $styleOptions.Keys) { foreach ($r in $win.FindName($k).Children) { if ($r.Tag -eq $styleOptions[$k].Default) { $r.IsChecked = $true } } }
 })
 $moveButtons = $win.FindName("MoveButtons")  # on while captions show ($tick); the plugin moves them and removes the file
@@ -1151,8 +1224,7 @@ foreach ($n in $models.Keys) {
     $rm.SetValue([Windows.Automation.AutomationProperties]::NameProperty, "Remove $n")
     $rm.Add_Click({ param($s)
         $n = $s.Tag
-        if ([Windows.MessageBox]::Show($win, ("Remove {0} ({1:0.0} GB, used by {2})? It downloads again on the next Start that needs it." -f $n, $modelRows[$n].GB, $models[$n].Use),
-                "Hushsub Translate", "YesNo") -ne "Yes") { return }
+        if ((Ask ("Remove {0} ({1:0.0} GB, used by {2})? It downloads again on the next Start that needs it." -f $n, $modelRows[$n].GB, $models[$n].Use)) -ne "Yes") { return }
         Model-Items $n | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
         Refresh-Models
     })
@@ -1184,8 +1256,7 @@ Refresh-Models
 
 function Start-Install {
     $drive = Get-PSDrive -Name $PSScriptRoot.Substring(0, 1) -ErrorAction SilentlyContinue  # none for a network path
-    if ($drive -and $drive.Free -lt 20GB -and [Windows.MessageBox]::Show($win, ("Only {0:0} GB free on {1}: the engine and models need ~20 GB. Install anyway?" -f ($drive.Free / 1GB), $drive.Root),
-            "Hushsub Translate", "YesNo") -ne "Yes") { return }
+    if ($drive -and $drive.Free -lt 20GB -and (Ask ("Only {0:0} GB free on {1}: the engine and models need ~20 GB. Install anyway?" -f ($drive.Free / 1GB), $drive.Root)) -ne "Yes") { return }
     Remove-Item -LiteralPath ".install-error.txt" -ErrorAction SilentlyContinue
     $script:installer = Start-Process powershell -WindowStyle Hidden -PassThru `
         -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\app\install.ps1`""
@@ -1216,11 +1287,11 @@ $button.Add_Click({
         $script:ceiling = $null; $script:note = ""; $script:restart = $true
         if (-not $script:stopping) { Stop-Captions }
     }
-    elseif (Engine-Running) { [void][Windows.MessageBox]::Show($win, "Another caption engine (audioWhisper) is already running. Close it first.", "Hushsub Translate") }
+    elseif (Engine-Running) { $null = Ask "Another caption engine (audioWhisper) is already running. Close it first." "OK" }
     else { $script:ceiling = $null; $script:note = ""; Start-Best }
 })
 $deleteButton.Add_Click({
-    if ([Windows.MessageBox]::Show($win, "Delete the engine download so far? Install then starts it again from the beginning.", "Hushsub Translate", "YesNo") -ne "Yes") { return }
+    if ((Ask "Delete the engine download so far? Install then starts it again from the beginning.") -ne "Yes") { return }
     Remove-Item -LiteralPath "engine-download.zip", ".install-error.txt" -ErrorAction SilentlyContinue
     $script:installer = $null
 })
@@ -1662,7 +1733,7 @@ $timer.Start()
 $button.Add_Click({ & $tick })  # show the new state at once, not up to a second later
 $win.Add_Closing({ param($s, $e)
     if (((Word-Lines $wordsBox.Text) -join "`n") -eq $script:savedWords) { return }
-    $a = [Windows.MessageBox]::Show($win, "Save your words before closing?", "Hushsub Translate", "YesNoCancel")
+    $a = Ask "Save your words before closing?" "YesNoCancel"
     if ($a -eq "Yes") { Save-Words $wordsBox.Text; $a = if (((Word-Lines $wordsBox.Text) -join "`n") -ne $script:savedWords) { "Cancel" } }  # a line to fix
     if ($a -eq "Cancel") { $e.Cancel = $true; $win.FindName("CaptionTabButton").IsChecked = $true; Show-Help $false }
 })
