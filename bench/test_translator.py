@@ -212,6 +212,36 @@ def late_line_first(loads):
 late_line_first(True)
 late_line_first(False)
 
+
+def gave_up_with_lines_waiting():
+    """The good pass fails to load while lines 1 and 2 wait for it. Line 3, spoken after, shows after them."""
+    failing, in_show, go, seen = threading.Event(), threading.Event(), threading.Event(), []
+
+    class Fails(Quick):
+        def _load_lfm2(self):
+            failing.wait(5)
+            return None
+
+    def show(seq, text):
+        if seq == 1:
+            in_show.set()
+            go.wait(5)
+        seen.append(seq)
+
+    g = Fails(None, show, show, upgrade=True)
+    g.submit(1, "Z1", True, JA); g.submit(2, "Z2", True, JA)
+    wait(lambda: queued(g) == 2)
+    failing.set()
+    assert in_show.wait(5), "line 1 never showed"
+    g.submit(3, "Z3", True, JA)
+    time.sleep(0.3)  # time for line 3 to slip past them
+    go.set()
+    wait(lambda: len(seen) == 3)
+    assert seen == [1, 2, 3], f"lines spoken after a failed load showed first: {seen}"
+
+
+gave_up_with_lines_waiting()
+
 after_bad = []
 
 

@@ -657,7 +657,7 @@ class PluginTranslator:
         self.draft = None  # newest (seq, text, src) live-line draft; older ones are skipped
         self.finals = deque()  # (seq, text, src) finals waiting for the fast pass
         self.upgrades = deque()  # (seq, fast_text, text, src) finals waiting for the good pass
-        self.showing = False  # a thread took lines off self.upgrades and hasn't shown them yet: no other may take any
+        self.showing = False  # a thread took lines off self.upgrades and hasn't shown them yet: no other shows a later one
         self.spoken = None  # spoken "Auto": the language Whisper heard last (else the profile's src_lang)
         self.recent = {}  # source -> translation of the last few drafts; ~half of finals equal the last draft
         self.inflight = None  # source text the draft worker is translating right now
@@ -888,6 +888,9 @@ class PluginTranslator:
                     if late:
                         self.showing = True
                     self.cv.notify_all()
+                else:
+                    while self.showing:  # _give_up is showing lines spoken before this one
+                        self.cv.wait()
             if late:
                 self._show_queued(late)
             if not queued:
@@ -913,7 +916,8 @@ class PluginTranslator:
             self.upgrade = False
             left = [(seq, fast_text or text) for seq, fast_text, text, _ in self.upgrades]
             self.upgrades.clear()
-        self._show_queued(left)  # nothing queues from here on, so no thread waits for these
+            self.showing = True  # a line spoken after these waits until they show (_work_one)
+        self._show_queued(left)
 
     def _show_queued(self, lines):
         """Shows (seq, text) lines taken off self.upgrades, then lets the other thread take lines again."""
