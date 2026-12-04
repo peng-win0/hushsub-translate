@@ -10,8 +10,9 @@ engine's speech recognizer, Whisper, writes down each line it hears. For each li
 Captions stay in memory only: the last 1,000 lines, for scrolling back, gone when captions stop.
 
 The engine loads every `.py` file in this folder when it starts, and each mode's profile in `app/Profiles/` turns this
-one on (`SubtitleDisplayPlugin: true`). It runs on the engine's own Python 3.11. The engine calls `stt_caption`,
-`streaming_caption_text`, `on_enable` and `on_disable` by name.
+one on (`SubtitleDisplayPlugin: true`). It runs on the engine's own Python 3.11. The engine calls `init`, `stt`
+(a finished line), `stt_intermediate` (a draft), `stt_caption`, `streaming_caption_text`, `on_enable` and `on_disable`
+by name.
 
 The tests in `bench/` load it without the engine (`test_captions.py`, `test_overlay.py`, `test_translator.py`). A
 benchmark run puts a temporary `zz_*.py` file here; git ignores it.

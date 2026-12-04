@@ -513,7 +513,7 @@ $xaml = @'
     <Style x:Key="Segments" TargetType="Border">
       <Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="Margin" Value="40,12,0,0"/>
     </Style>
-    <!-- navigation: a pill-shaped button group, a pill under the chosen page that slides to it (Move-Pill) -->
+    <!-- navigation: a pill-shaped button group, a pill under the chosen page that slides to it (Fade-In) -->
     <Style x:Key="Tab" TargetType="RadioButton">
       <Setter Property="Foreground" Value="__Sub__"/><Setter Property="FontWeight" Value="Medium"/><Setter Property="Cursor" Value="Hand"/>
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -1480,7 +1480,7 @@ function Show-About {
     Add-Point $p $ok On "No account, ads or telemetry. No open ports."
     Add-Point $p $ok On $(if ($autoUpdate.IsChecked) { "Online only for downloads and update checks." }
                          else { "Online only for downloads. No update checks." })
-    Add-Point $p $ok On "The log may hold captions until the next Start. Its Copy hides your folder and user name."
+    Add-Point $p $ok On "The log hides what was said. Its Copy hides your folder and user name."
     $m = Current-Mode; $note = $win.FindName("ModeLicense")
     $note.Visibility = if ($m) { "Visible" } else { "Collapsed" }
     if ($m -in "Fast", "Lite", "CPU") {
@@ -1671,7 +1671,7 @@ $tick = {
         elseif (-not $installed) {
             if ($script:installer) { "Bad", "Install failed", "$(Get-Content -LiteralPath '.install-error.txt' -Raw -ErrorAction SilentlyContinue) Press $again to retry." }
             elseif ($zip) { "Off", "Download paused", ("{0:0.0} of 4.8 GB downloaded." -f $gb) }
-            else { "Off", "Not installed yet", "Downloads the engine (4.8 GB) and its models (3-8 GB), then starts captions." } }
+            else { "Off", "Not installed yet", "Downloads the engine (4.8 GB) and its models (2-8 GB), then starts captions." } }
         elseif ($script:restart) { "Busy", "Starting", $(if ($script:note) { $script:note } else { "Loading models: about a minute." }) }
         elseif ($dl.Count -eq 3) { "Busy", "Downloading the $($dl[0])", ("{0:0.0} of {1:0.0} GB.{2}" -f ($have / 1GB), ($total / 1GB), $speed) }
         elseif ($dl) { "Busy", "Preparing the $($dl[0])", "A minute or two..." }

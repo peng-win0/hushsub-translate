@@ -7,6 +7,7 @@
 import Plugins
 import tkinter as tk
 import tkinter.font as tkfont
+import hashlib
 import json
 import os
 import re
@@ -35,6 +36,31 @@ try:
 except Exception:
     pass
 
+
+def print_error(e):
+    """Prints an error's kind and where it happened, never its message: that may quote a caption, and captions.ps1
+    copies this console to the log (.captions-log)."""
+    print("SubtitleDisplayPlugin:", type(e).__name__, "at",
+          ", ".join(f"{f.name}:{f.lineno}" for f in traceback.extract_tb(e.__traceback__)))
+
+
+def changed_files(folder, hashes):
+    """The files in folder that are missing or don't match their SHA-256. Each one that doesn't match is renamed to
+    name.bad, so the next start downloads it again."""
+    bad = []
+    for name, sha in hashes.items():
+        path = os.path.join(folder, name)
+        try:
+            with open(path, "rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() == sha:
+                    continue
+            os.replace(path, path + ".bad")
+        except FileNotFoundError:
+            pass
+        bad.append(name)
+    return bad
+
+
 MAX_SCREEN_LINES = 2  # YouTube-style: never show more than this many wrapped lines
 # Whisper's text is untrusted: any audio, even a video someone plays, can make it loop. Only its newest MAX_TEXT
 # characters are checked, translated and shown; a spoken line, or a streaming line at its maximum, is never longer.
@@ -55,6 +81,17 @@ _NLLB_CODE = re.compile(r"^[a-z]{3}_[A-Z][a-z]{3}$")
 LFM2_REPO = "LiquidAI/LFM2-350M-ENJP-MT"
 LFM2_REVISION = "80367784d525777ad7565b24534ba5810eeac59f"  # the benchmarked commit: a changed repo can't swap the model
 LFM2_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".cache", "lfm2_enjp", "LFM2-350M-ENJP-MT")
+# SHA-256 of every file at that commit, as Hugging Face's download records state them (checked 2026-12-04): its
+# downloader checks only a file's length, so the plugin checks each file after downloading it, like the other models.
+LFM2_SHA256 = {
+    "chat_template.jinja": "89e790f027916b5a2bca145a6a8454e06ffc7a5043bf3b6d97829aff86bb543f",
+    "config.json": "f6c60a3c04605a1d50161f872ed8f618cc6a320c989a76a8bdc45e3293aac913",
+    "generation_config.json": "93a20028b6fb1f83d8ab33bcad0dd3878f74975dd4881e5435bc6d5dd21915bc",
+    "model.safetensors": "dc2e535657c3fc70508129cf3310147f86bf9bd39122ce5fd0ed2b65b8313f5c",
+    "special_tokens_map.json": "742aefe2b7dec496e8caffdba03a75d0c1a9925d53bd3f3e0d388c96b591b6f4",
+    "tokenizer.json": "fbb4071ea653afe958c24562139c2c09618f90bb6bf50d7669dfe10a0fa02e68",
+    "tokenizer_config.json": "7ca0d77fb4efd7a7b3b957ef1f7749de4143e163e36eddfdf5a3de6822825eb8",
+}
 _LFM2_PROMPTS = {"eng_Latn": "Translate to English.", "jpn_Jpan": "Translate to Japanese."}
 # MiLMMT-46-1B (the engine's best translator) converted to CTranslate2: same translations as the engine's
 # transformers version, ~0.26 s instead of ~1.3 s per line (2026-09-28), fast enough for the live line.
@@ -765,11 +802,14 @@ class PluginTranslator:
         try:
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
-            if not os.path.exists(os.path.join(LFM2_DIR, "model.safetensors")):  # the weights: a stopped download can leave config.json
+            if not all(os.path.exists(os.path.join(LFM2_DIR, name)) for name in LFM2_SHA256):  # a stopped download leaves some
                 from huggingface_hub import snapshot_download
                 print("SubtitleDisplayPlugin: downloading LFM2-350M-ENJP-MT (~0.7 GB, first start only)")
                 snapshot_download(LFM2_REPO, revision=LFM2_REVISION, local_dir=LFM2_DIR,
                                   allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.txt"])
+                bad = changed_files(LFM2_DIR, LFM2_SHA256)
+                if bad:
+                    raise ValueError("LFM2 download differs from the pinned files: " + ", ".join(bad))
             cuda = self.fast_device == "cuda" and torch.cuda.is_available()
             tokenizer = AutoTokenizer.from_pretrained(LFM2_DIR)
             bf16 = cuda and torch.cuda.get_device_capability()[0] >= 8  # RTX 30+; older GPUs only emulate bfloat16
@@ -846,8 +886,8 @@ class PluginTranslator:
         while True:
             try:
                 self._work_one(take_finals, take_drafts)
-            except Exception:  # an error showing one line must not end this thread: captions would stop for good
-                traceback.print_exc()
+            except Exception as e:  # an error showing one line must not end this thread: captions would stop for good
+                print_error(e)
 
     def _work_one(self, take_finals, take_drafts):
         with self.cv:
@@ -865,8 +905,8 @@ class PluginTranslator:
                 started = time.time()
                 out = self._fast_translate(text, src)
                 self._record_time(time.time() - started)
-            except Exception:
-                traceback.print_exc()
+            except Exception as e:
+                print_error(e)
         if not final:
             with self.cv:
                 if out:
@@ -924,8 +964,8 @@ class PluginTranslator:
         for seq, text in lines:
             try:
                 self.upgrade_final(seq, text)
-            except Exception:  # an error showing one line must not drop the rest, or leave self.showing set
-                traceback.print_exc()
+            except Exception as e:  # an error showing one line must not drop the rest, or leave self.showing set
+                print_error(e)
         with self.cv:
             self.showing = False
             self.cv.notify_all()
@@ -961,8 +1001,8 @@ class PluginTranslator:
                 behind = len(self.upgrades) >= 2 and fast_text is not None  # falling behind: its fast text will do
             try:
                 good = "" if behind else translate(text, src)
-            except Exception:
-                traceback.print_exc()
+            except Exception as e:
+                print_error(e)
                 good = ""
             self._show_queued([(seq, good or fast_text or text)])  # nothing better: the fast text, else the source
 

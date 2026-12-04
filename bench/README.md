@@ -4,16 +4,17 @@ For working on the app. The download leaves `bench/` out, so it is never install
 
 ## Tests
 
-Offline (no engine, graphics card or network), about 25 s in all. GitHub Actions runs them on every push, on Python
-3.11 like the engine. Run them from the repository folder as listed in the runbook's
+Offline (no engine, graphics card or network), about 25 s in all. GitHub Actions runs them on each pull request and
+each push to `main`, on Python 3.11 like the engine. Run them from the repository folder as listed in the runbook's
 [Before any change](../docs/runbook.md#before-any-change).
 
 - The plugin: `test_captions.py` (the roll-up never re-wraps a line), `test_translator.py` (a final reuses its
-  draft's translation), `test_overlay.py` (the caption window and its style, off-screen).
-- The app: `test_app.ps1` (the window builds, Help draws the README), `test_compat.ps1` (graphics card, mode,
-  browser and language picks), `test_exe.ps1` (`Hushsub Translate.exe`), `test_log_privacy.ps1` (**Copy** in
-  **Show log** hides the folder and user name), `test_update.ps1` (updates), `test_zip.ps1` (installing from the
-  ZIP).
+  draft's translation, lines show in order, an error never puts a caption in the log, a changed LFM2 file never
+  loads), `test_overlay.py` (the caption window and its style, off-screen).
+- The app: `test_app.ps1` (the window builds, Help draws the README), `test_a11y.ps1` (a screen reader hears each new status once),
+  `test_compat.ps1` (graphics card, mode, browser and language picks), `test_exe.ps1` (`Hushsub Translate.exe`),
+  `test_log_privacy.ps1` (the log hides what was said, and **Copy** in **Show log** hides the folder and user name),
+  `test_update.ps1` (updates), `test_zip.ps1` (installing from the ZIP).
 
 ## Benchmarks
 

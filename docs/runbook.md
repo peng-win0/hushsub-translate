@@ -5,8 +5,8 @@ and how it is built is in [details.md](details.md).
 
 ## Before any change
 
-Run the offline tests and the lint. They are the same ones CI (the GitHub Actions workflow) runs on every push. They
-take about 25 s and need no engine, graphics card or network:
+Run the offline tests and the lint. They are the same ones CI (the GitHub Actions workflow) runs on each pull request
+and each push to `main`. They take about 25 s and need no engine, graphics card or network:
 
 ```
 python bench/test_captions.py
@@ -64,12 +64,13 @@ what was said. Most reports match one of the README's troubleshooting entries.
 
 - **Engine:** change the mirrors and `$sha256` (the SHA-256 of the engine's ZIP) in `app/install.ps1`. Then try each
   mode on a PC with an NVIDIA card and on one without.
-  - Check that the plugin's hooks (`stt_caption`, `streaming_caption_text`) still exist, and the profile keys that
-    `app/captions.ps1` and `CaptionsApp.ps1` write.
+  - Check that the plugin's hooks (`init`, `stt`, `stt_intermediate`, `stt_caption`, `streaming_caption_text`,
+    `on_enable`, `on_disable`) still exist, and the profile keys that `app/captions.ps1` and `CaptionsApp.ps1` write.
   - Run `node bench/osv.mjs` (it sends only package names and versions to OSV.dev) and update the counts in
     `docs/details.md`, "Known issues in the engine's libraries".
-- **A model:** change its entry (`File`, `Size`, `Sha`) at the top of `app/captions.ps1`. First, measure it against
-  the current one with the kit in `bench/`.
+- **A model:** change its entry (`File`, `Size`, `Sha`) at the top of `app/captions.ps1`. For LFM2, change
+  `LFM2_REVISION` and every file's SHA-256 in `LFM2_SHA256`, in the plugin. First, measure it against the current one
+  with the kit in `bench/`.
 
 ## CI fails
 

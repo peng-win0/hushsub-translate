@@ -6,7 +6,8 @@
 Streams, videos, meetings, games and VRChat. Free and offline. No account, no subscription.</p>
 
 Hushsub Translate listens to a browser or app, writes down what is said, translates it, and shows it on your screen
-like YouTube captions. It works live, in 30 languages. Everything runs on your own PC: no audio or text ever leaves it.
+like YouTube captions. It works live, in 30 languages. Everything runs on your own PC: no audio or text leaves it,
+unless you turn on the VRChat chatbox.
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%2010%2F11-2ea44f?style=for-the-badge&logo=windows)](https://github.com/peng-win0/hushsub-translate/archive/refs/heads/main.zip)
 
@@ -108,8 +109,9 @@ For work, use Balanced or Accurate. Fast, Lite and CPU use NLLB, which is licens
 
 ## Privacy
 
-Audio is processed on your PC, and nothing is uploaded. Captions are never saved. There is no account, no telemetry
-(usage tracking) and no open network port. Once its models are downloaded, the app works offline.
+Audio is processed on your PC, and nothing is uploaded. Captions are never saved, and the log hides what was said.
+There is no account, no telemetry (usage tracking) and no open network port. Once its models are downloaded, the app
+works offline.
 
 The app goes online only for these:
 
