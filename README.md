@@ -118,7 +118,7 @@ The app goes online only for these:
 | When | Where | What for |
 |---|---|---|
 | Install | `contabostorage.com`, `s3.libs.space`, `github.com` | The engine, from Whispering Tiger's servers. `github.com` only checks whether a DNS filter blocks the download. |
-| First start of a mode | The same servers. Fast mode also uses `huggingface.co`. | The speech and translation models. Each is checked against its SHA-256 hash, a fingerprint that proves the file is unchanged. |
+| First start of a mode | The same servers. Fast mode also uses `huggingface.co` and its download servers under `hf.co`. | The speech and translation models. Each is checked against its SHA-256 hash, a fingerprint that proves the file is unchanged. |
 | Updates | `api.github.com`, `github.com` | New versions, only with Update automatically on, or when you press Check for updates. |
 | VRChat chatbox on | `127.0.0.1:9000`, which is VRChat on this PC | Each translated line. The app only sends: nothing listens. VRChat then shows the line to the people near you. |
 

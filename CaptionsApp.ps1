@@ -1077,7 +1077,7 @@ function Add-Choices($name, $items, $selected, $onChosen) {
 $browserBox = $win.FindName("Browsers")
 $chatbox = $win.FindName("Chatbox")
 $chatbox.IsChecked = [bool]($saved -and $saved.vrchatChatbox)  # off unless turned on; the captions apply it at once
-$chatbox.Add_Click({ Save-Settings })
+$chatbox.Add_Click({ Save-Settings; Show-About })  # About says whether lines go to VRChat
 function Show-Chatbox {  # VRChat's own sound, or your voice into its chatbox (the captions send only then)
     $win.FindName("ChatboxCard").Visibility = if ($script:browser -in "vrchat", "mic") { "Visible" } else { "Collapsed" }
 }
@@ -1476,7 +1476,8 @@ function Current-Mode {
 function Show-About {
     $p = $win.FindName("PrivacyPoints"); $p.Children.Clear()
     $ok = [string][char]0xE73E
-    Add-Point $p $ok On "Audio and captions stay on this PC. Nothing is recorded or sent."
+    Add-Point $p $ok On $(if ($chatbox.IsChecked) { "Audio stays on this PC and nothing is recorded. While captions hear VRChat or the microphone, each translated line goes to your VRChat chatbox." }
+                         else { "Audio and captions stay on this PC. Nothing is recorded or sent." })
     Add-Point $p $ok On "No account, ads or telemetry. No open ports."
     Add-Point $p $ok On $(if ($autoUpdate.IsChecked) { "Online only for downloads and update checks." }
                          else { "Online only for downloads. No update checks." })

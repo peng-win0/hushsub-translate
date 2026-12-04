@@ -9,8 +9,9 @@ each push to `main`, on Python 3.11 like the engine. Run them from the repositor
 [Before any change](../docs/runbook.md#before-any-change).
 
 - The plugin: `test_captions.py` (the roll-up never re-wraps a line), `test_translator.py` (a final reuses its
-  draft's translation, lines show in order, an error never puts a caption in the log, a changed LFM2 file never
-  loads), `test_overlay.py` (the caption window and its style, off-screen).
+  draft's translation, lines show in order, an error never puts a caption in the log, an LFM2 file loads
+  only after its hash check), `test_overlay.py` (the caption window and its style, off-screen; an error in it never
+  quotes a caption).
 - The app: `test_app.ps1` (the window builds, Help draws the README), `test_a11y.ps1` (a screen reader hears each new status once),
   `test_compat.ps1` (graphics card, mode, browser and language picks), `test_exe.ps1` (`Hushsub Translate.exe`),
   `test_log_privacy.ps1` (the log hides what was said, and **Copy** in **Show log** hides the folder and user name),

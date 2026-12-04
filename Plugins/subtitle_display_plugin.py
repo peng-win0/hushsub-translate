@@ -46,7 +46,7 @@ def print_error(e):
 
 def changed_files(folder, hashes):
     """The files in folder that are missing or don't match their SHA-256. Each one that doesn't match is renamed to
-    name.bad, so the next start downloads it again."""
+    name.bad, so the download fetches it again."""
     bad = []
     for name, sha in hashes.items():
         path = os.path.join(folder, name)
@@ -81,8 +81,9 @@ _NLLB_CODE = re.compile(r"^[a-z]{3}_[A-Z][a-z]{3}$")
 LFM2_REPO = "LiquidAI/LFM2-350M-ENJP-MT"
 LFM2_REVISION = "80367784d525777ad7565b24534ba5810eeac59f"  # the benchmarked commit: a changed repo can't swap the model
 LFM2_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".cache", "lfm2_enjp", "LFM2-350M-ENJP-MT")
-# SHA-256 of every file at that commit, as Hugging Face's download records state them (checked 2026-12-04): its
-# downloader checks only a file's length, so the plugin checks each file after downloading it, like the other models.
+# SHA-256 of every file at that commit, taken 2026-12-04 from files that matched the etags Hugging Face sent (SHA-256
+# for the weights, git's SHA-1 for the rest). Its downloader checks only a file's length, so the plugin checks each file
+# before its first use, like the other models.
 LFM2_SHA256 = {
     "chat_template.jinja": "89e790f027916b5a2bca145a6a8454e06ffc7a5043bf3b6d97829aff86bb543f",
     "config.json": "f6c60a3c04605a1d50161f872ed8f618cc6a320c989a76a8bdc45e3293aac913",
@@ -802,14 +803,23 @@ class PluginTranslator:
         try:
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
-            if not all(os.path.exists(os.path.join(LFM2_DIR, name)) for name in LFM2_SHA256):  # a stopped download leaves some
-                from huggingface_hub import snapshot_download
-                print("SubtitleDisplayPlugin: downloading LFM2-350M-ENJP-MT (~0.7 GB, first start only)")
-                snapshot_download(LFM2_REPO, revision=LFM2_REVISION, local_dir=LFM2_DIR,
-                                  allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.txt"])
-                bad = changed_files(LFM2_DIR, LFM2_SHA256)
-                if bad:
-                    raise ValueError("LFM2 download differs from the pinned files: " + ", ".join(bad))
+            mark = os.path.join(LFM2_DIR, "checked.txt")  # the commit whose files all matched, written only after that
+            try:
+                with open(mark, encoding="utf-8") as f:
+                    checked = f.read()
+            except OSError:
+                checked = ""
+            if checked != LFM2_REVISION:  # first start, a stopped download or check, or files from before the check
+                if changed_files(LFM2_DIR, LFM2_SHA256):
+                    from huggingface_hub import snapshot_download
+                    print("SubtitleDisplayPlugin: downloading LFM2-350M-ENJP-MT (~0.7 GB, first start only)")
+                    snapshot_download(LFM2_REPO, revision=LFM2_REVISION, local_dir=LFM2_DIR,
+                                      allow_patterns=list(LFM2_SHA256))
+                    bad = changed_files(LFM2_DIR, LFM2_SHA256)
+                    if bad:
+                        raise ValueError("LFM2 download differs from the pinned files: " + ", ".join(bad))
+                with open(mark, "w", encoding="utf-8") as f:
+                    f.write(LFM2_REVISION)
             cuda = self.fast_device == "cuda" and torch.cuda.is_available()
             tokenizer = AutoTokenizer.from_pretrained(LFM2_DIR)
             bf16 = cuda and torch.cuda.get_device_capability()[0] >= 8  # RTX 30+; older GPUs only emulate bfloat16
@@ -1324,6 +1334,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
             font_background_color = transparency_color
 
         self.root = tk.Tk()
+        self.root.report_callback_exception = lambda kind, e, tb: print_error(e)  # Tk's own printer quotes the message
         self.close_requested = tk.BooleanVar(self.root, False)
 
         screen_width = self.root.winfo_screenwidth()

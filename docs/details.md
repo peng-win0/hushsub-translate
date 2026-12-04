@@ -152,8 +152,8 @@ in it is trimmed.
   GitHub, and its update switch shows "Updates are managed by your organization."
 - **Verified downloads.** Before they are used, the engine and the models are checked against a SHA-256 hash
   (a fingerprint) written into the scripts. So a changed or damaged file on a server is rejected. LFM2 (Fast mode)
-  comes from Hugging Face, pinned to one commit, and each of its files is checked the same way. Updates come only from
-  this repository's GitHub releases, over HTTPS.
+  comes from Hugging Face, pinned to one commit, and each of its files is checked against its own hash before it is
+  first used. Updates come only from this repository's GitHub releases, over HTTPS.
 - **Model licenses.** For business use, pick Balanced or Accurate (a GPU use setting that gives one, on cards with
   6 GB or more). Fast, Lite and CPU use NLLB-200, which is licensed for non-commercial use only. The app itself is
   MIT-licensed. Check each license below with your legal team.
@@ -191,7 +191,7 @@ way the app uses the engine. The details:
     protobuf's JSON parser, OpenTelemetry. Nothing listens on a port, so none of them gets a request.
   - *A crafted image, document or data file*: Pillow 11.1.0 (55), pyarrow, datasets, fsspec, NLTK. The app opens
     no such file.
-  - *A hostile download server*: urllib3 1.26.18 and requests 2.32.3. They take part only when Python fetches a
+  - *A hostile download server*: urllib3 1.26.18 and requests 2.32.3. They can take part only when Python fetches a
     model: LFM2 from Hugging Face, or NLLB if the app's own download was skipped (the engine's downloader then checks
     its hash). The app downloads the other models first, with Windows' curl. Every download goes over HTTPS to fixed
     servers, and a file that isn't the pinned one is rejected, so through these libraries the worst a server could do

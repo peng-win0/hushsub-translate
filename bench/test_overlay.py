@@ -1,6 +1,6 @@
 # Check of the caption window: draws a caption with the app's caption style, changes the style live and checks what
 # the canvases hold (no screenshot; the window opens off-screen, never visible). usage: python bench/test_overlay.py
-import ctypes, importlib.util, json, os, queue, sys, tempfile, threading, time, types
+import contextlib, ctypes, importlib.util, io, json, os, queue, sys, tempfile, threading, time, types
 
 sys.modules["Plugins"] = types.SimpleNamespace(Base=object)
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Plugins", "subtitle_display_plugin.py")
@@ -117,12 +117,20 @@ def checks(_root=None, n=0):
     assert (root.winfo_x(), root.winfo_y()) == (text_win.winfo_x(), text_win.winfo_y()) == (x0 + 2 * step, y0 - step)
     with open(sdp.POSITION_FILE) as f:
         assert json.load(f) == {"x": round((x0 + 2 * step) / s), "y": round((y0 - step) / s)}, "the new spot is kept"
+    said = io.StringIO()  # an error in a Tk callback prints its kind and place, never its message: that may be a caption
+
+    def fail():
+        raise ValueError("a caption")
+    root.after(0, fail)
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+        pump(root, 0.1)
+    assert "ValueError" in said.getvalue() and "a caption" not in said.getvalue(), "a Tk error quoted a caption: " + said.getvalue()
     crashes = []
-    root.report_callback_exception = lambda *error: crashes.append(error)
+    handler, root.report_callback_exception = root.report_callback_exception, lambda *error: crashes.append(error)
     open(sdp.MOVE_FILE, "w").close()  # made by the app, not written yet: no move and no error, read again at the next check
     pump(root, 0.1)
     assert not crashes and root.winfo_x() == x0 + 2 * step and os.path.exists(sdp.MOVE_FILE)
-    del root.report_callback_exception
+    root.report_callback_exception = handler
     press(root, -80, 40)
     assert (root.winfo_x(), root.winfo_y()) == (x0, y0), "and back"
 
