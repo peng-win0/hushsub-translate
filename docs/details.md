@@ -99,8 +99,8 @@ English, and 83% and 73% in Japanese. Japanese finished lines score 79.5% and 64
 - **Downloaded models:** each model's size and the modes that use it. Remove deletes a model, or the part downloaded
   so far.
 - **About:** the version, Privacy, Terms (each part's license), Help (the README) and Send feedback. Send feedback
-  opens a GitHub problem report with your version, Windows, graphics card and mode filled in, never captions or file
-  paths.
+  opens a GitHub problem report with your version, Windows, graphics card, mode and settings filled in, never
+  captions or file paths.
 
 ## Measurements
 
@@ -150,9 +150,10 @@ in it is trimmed.
   `DisableUpdates` = `1` under `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Hushsub Translate`, with Group Policy
   Preferences or Intune. (The key's name before 1.5.0, `Private Captions`, still works.) The app then never contacts
   GitHub, and its update switch shows "Updates are managed by your organization."
-- **Verified downloads.** Before they are used, the engine and every model are checked against a SHA-256 hash
-  (a fingerprint) written into the scripts. LFM2 is also pinned to one Hugging Face commit. So a changed or damaged
-  file on a server is rejected. Updates come only from this repository's GitHub releases, over HTTPS.
+- **Verified downloads.** Before they are used, the engine and the models are checked against a SHA-256 hash
+  (a fingerprint) written into the scripts. So a changed or damaged file on a server is rejected. LFM2 (Fast mode)
+  comes from Hugging Face, pinned to one commit, and each of its files is checked against its own hash before it is
+  first used. Updates come only from this repository's GitHub releases, over HTTPS.
 - **Model licenses.** For business use, pick Balanced or Accurate (a GPU use setting that gives one, on cards with
   6 GB or more). Fast, Lite and CPU use NLLB-200, which is licensed for non-commercial use only. The app itself is
   MIT-licensed. Check each license below with your legal team.
@@ -190,13 +191,14 @@ way the app uses the engine. The details:
     protobuf's JSON parser, OpenTelemetry. Nothing listens on a port, so none of them gets a request.
   - *A crafted image, document or data file*: Pillow 11.1.0 (55), pyarrow, datasets, fsspec, NLTK. The app opens
     no such file.
-  - *A hostile download server*: urllib3 1.26.18 and requests 2.32.3. They only take part if the engine fetches a
-    model itself. The app downloads each model first, with Windows' curl, from fixed model servers over HTTPS, and
-    rejects a file that isn't the pinned one. So the worst a server could do is make a download fail or use too much
-    memory.
+  - *A hostile download server*: urllib3 1.26.18 and requests 2.32.3. They can take part only when Python fetches a
+    model: LFM2 from Hugging Face, or NLLB if the app's own download was skipped (the engine's downloader then checks
+    its hash). The app downloads the other models first, with Windows' curl. Every download goes over HTTPS to fixed
+    servers, and a file that isn't the pinned one is rejected, so through these libraries the worst a server could do
+    is make a download fail or use too much memory.
   - *Another account on the same PC*: filelock 3.18.0 (lock files) and a temporary file in requests.
   - PyTorch's other advisories are crafted inputs to a few functions. It only ever sees the PC's audio, its captions
-    and the hash-checked models.
+    and the downloaded models above.
 
 ## How it works
 
@@ -204,15 +206,15 @@ The [Whispering Tiger](https://github.com/Sharrnah/whispering) engine (v1.3.20.1
 the speakers' (loopback), or the microphone's. It decodes it with the ffmpeg that comes with its download, and
 transcribes it with Whisper large-v3-turbo (Whisper small in CPU mode). Then `Plugins/subtitle_display_plugin.py`
 translates each line on the graphics card (in CPU mode, the processor) and draws the captions over the screen.
-On the graphics card it also starts Whisper 0.1 s after the speech stops, instead of waiting for the engine's full
-pause. The engine uses that result if no new speech comes before the pause ends.
+On the graphics card, and in CPU mode with Live line off, it also starts Whisper 0.1 s after the speech stops,
+instead of waiting for the engine's full pause. The engine uses that result if no new speech comes before the pause ends.
 
 | File | Purpose |
 |---|---|
 | `Hushsub Translate.bat` | Opens the app (the .exe once it exists). |
 | `CaptionsApp.ps1` | The app window. |
 | `Plugins/` | The plugin above. The engine loads it from here. |
-| `app/launcher.cs` | Source of `Hushsub Translate.exe`. The app builds it on its first start, and again when an update changes it. The .exe runs `CaptionsApp.ps1` inside itself, so Windows shows Hushsub Translate, not PowerShell. |
+| `app/launcher.cs` | Source of `Hushsub Translate.exe`. The app builds it on its first start, and again when an update raises its `AssemblyVersion`. The .exe runs `CaptionsApp.ps1` inside itself, so Windows shows Hushsub Translate, not PowerShell. |
 | `app/install.ps1` | Downloads and checks the engine. |
 | `app/captions.ps1` | Runs the engine: downloads the mode's models, waits for the browser, speakers or microphone, and restarts the engine after a crash. |
 | `app/update.ps1` | Installs a newer GitHub release (`version.txt`) after checking its version and scripts. |
@@ -226,7 +228,7 @@ pause. The engine uses that result if no new speech comes before the pause ends.
 - `bench/` has the tests and the benchmark kit. See [its README](../bench/README.md) for what each one does, and the
   runbook's [Before any change](runbook.md#before-any-change) for the commands. None of the tests needs the engine,
   a graphics card or the network.
-- GitHub Actions runs the tests on every push, on Python 3.11 like the engine (`.github/workflows/tests.yml`). It also
+- GitHub Actions runs the tests on each pull request and each push to `main`, on Python 3.11 like the engine (`.github/workflows/tests.yml`). It also
   checks that every script parses and is plain ASCII, and lints the Python with `ruff check Plugins bench` (see
   `ruff.toml`).
 - `docs/` holds the README's pictures, this page and the [runbook](runbook.md) (releases, rollback, reports).

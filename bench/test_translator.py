@@ -1,13 +1,97 @@
 # Offline check: a final equal to a recent or in-flight draft reuses that draft's translation (no second model run),
 # and a queued line keeps the language it was spoken in when spoken "Auto" switches.
 # usage: python bench/test_translator.py
-import importlib.util, os, sys, threading, time, types
+import hashlib, importlib.util, io, os, re, sys, tempfile, threading, time, types
 
 sys.modules["Plugins"] = types.SimpleNamespace(Base=object)
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Plugins", "subtitle_display_plugin.py")
 spec = importlib.util.spec_from_file_location("sdp", path)
 sdp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdp)
+
+# LFM2's download: a file that doesn't match its pinned SHA-256 stops the load and is set aside, so the next start
+# downloads it again. The real loader runs, with stand-ins for torch, transformers and the downloader.
+assert len(sdp.LFM2_SHA256) == 7 and all(re.fullmatch("[0-9a-f]{64}", s) for s in sdp.LFM2_SHA256.values()), \
+    "a pinned LFM2 hash is malformed"
+served = {"config.json": b"{}", "model.safetensors": b"changed"}
+pinned = {name: hashlib.sha256(data).hexdigest() for name, data in (("config.json", b"{}"), ("model.safetensors", b"weights"))}
+fetched = []
+
+
+def snapshot_download(repo, revision, local_dir, allow_patterns):
+    fetched.append((revision, tuple(allow_patterns)))
+    for name, data in served.items():
+        if not os.path.exists(os.path.join(local_dir, name)):  # as with local_dir: a file already there stays
+            with open(os.path.join(local_dir, name), "wb") as f:
+                f.write(data)
+
+
+def from_pretrained(folder, **kw):
+    return types.SimpleNamespace(eos_token_id=0, convert_tokens_to_ids=lambda t: 1,
+                                 to=lambda device: types.SimpleNamespace(eval=lambda: "model"))
+
+
+fakes = {"torch": types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: False), bfloat16=None, float32=None),
+         "transformers": types.SimpleNamespace(AutoTokenizer=types.SimpleNamespace(from_pretrained=from_pretrained),
+                                               AutoModelForCausalLM=types.SimpleNamespace(from_pretrained=from_pretrained)),
+         "huggingface_hub": types.SimpleNamespace(snapshot_download=snapshot_download)}
+saved = {k: sys.modules.get(k) for k in fakes}, sdp.LFM2_SHA256, sdp.LFM2_DIR, sys.stdout, sys.stderr
+log = io.StringIO()
+p = sdp.PluginTranslator.__new__(sdp.PluginTranslator)
+p.fast_device = "cpu"
+
+
+def put(folder, name, data):
+    with open(os.path.join(folder, name), "wb") as f:
+        f.write(data)
+
+
+def get(folder, name):  # None for a missing file: a broken loader then fails an assertion below, not here
+    try:
+        with open(os.path.join(folder, name), "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+try:
+    sys.modules.update(fakes)
+    sys.stdout = sys.stderr = log
+    sdp.LFM2_SHA256 = pinned
+    with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as c, tempfile.TemporaryDirectory() as d:
+        sdp.LFM2_DIR = a
+        first = p._load_lfm2()  # the server sends changed weights
+        files_a = sorted(os.listdir(a))
+        served["model.safetensors"] = b"weights"
+        second, fetches = p._load_lfm2(), len(fetched)  # the next start downloads them again
+        mark_a = get(a, "checked.txt")
+        sdp.LFM2_DIR = c  # a download that stopped after the weights, before config.json
+        put(c, "model.safetensors", b"weights")
+        third = p._load_lfm2()
+        files_c = sorted(os.listdir(c))
+        sdp.LFM2_DIR = d  # files an older commit (or an older app, or a check that stopped) left: all there, one changed
+        put(d, "config.json", b"{}")
+        put(d, "model.safetensors", b"older")
+        put(d, "checked.txt", b"an older commit")
+        fourth = p._load_lfm2()
+        model_d, mark_d = get(d, "model.safetensors"), get(d, "checked.txt")
+finally:
+    for k, v in saved[0].items():
+        if v is None:
+            sys.modules.pop(k, None)
+        else:
+            sys.modules[k] = v
+    sdp.LFM2_SHA256, sdp.LFM2_DIR, sys.stdout, sys.stderr = saved[1:]
+said = log.getvalue()
+assert first is None, "a changed download loaded\n" + said
+assert files_a == ["config.json", "model.safetensors.bad"], f"a changed file was not set aside: {files_a}\n" + said
+assert second is not None and fetches == 2, f"a set-aside file was not downloaded again: {fetches}\n" + said
+assert mark_a == sdp.LFM2_REVISION.encode(), f"a clean check was not recorded: {mark_a}\n" + said
+assert third is not None and files_c == ["checked.txt", "config.json", "model.safetensors"], \
+    f"a stopped download was not finished: {files_c}\n" + said
+assert fourth is not None and model_d == b"weights" and mark_d == mark_a, \
+    f"a file that was never checked stayed: {model_d} {mark_d}\n" + said
+assert set(fetched) == {(sdp.LFM2_REVISION, tuple(pinned))}, f"LFM2 was fetched at another commit or with more files: {fetched}"
 
 
 class Stub(sdp.PluginTranslator):
@@ -255,4 +339,50 @@ e = Quick(None, None, show_bad_first, upgrade=True)
 e.submit(1, "Y1", True, JA); e.submit(2, "Y2", True, JA)
 wait(lambda: after_bad)
 assert after_bad == [2], after_bad
+
+
+class Leaks(Quick):  # each error quotes the caption, as a model's or the display's error message might
+    def _fast_translate(self, text, src):
+        if "fastfail" in text:
+            raise RuntimeError(text)
+        return "T:" + text
+
+    def _lfm2_translate(self, text, trg):
+        if "goodfail" in text:
+            raise RuntimeError(text)
+        return "L:" + text
+
+
+def show_leaks(seen):
+    def show(seq, x):
+        if "showfail" in x:
+            raise RuntimeError(x)
+        seen.append(seq)
+    return show
+
+
+# An error on a line's way to the screen is printed to the console, which captions.ps1 copies to the log: its kind
+# and place only, never its message (one case for each place that catches one)
+log, real = io.StringIO(), (sys.stdout, sys.stderr)
+sys.stdout = sys.stderr = log
+try:
+    one, two = [], []
+    p = Leaks(None, show_leaks(one), None, upgrade=False)
+    p.submit(1, "hidden fastfail", True, JA)  # the fast pass fails: the source text shows
+    p.submit(2, "hidden showfail", True, JA)  # the display fails (_work_loop)
+    p.submit(3, "fine", True, JA)
+    wait(lambda: len(one) == 2)
+    q = Leaks(None, None, show_leaks(two), upgrade=True)
+    q.submit(1, "hidden goodfail", True, JA)  # the good pass fails: the fast text shows
+    wait(lambda: two)
+    q.submit(2, "hidden showfail", True, JA)  # the display fails (_show_queued)
+    q.submit(3, "fine", True, JA)
+    wait(lambda: len(two) == 2)
+finally:
+    sys.stdout, sys.stderr = real
+said = log.getvalue()
+assert one == [1, 3] and two == [1, 3], (one, two)
+assert "hidden" not in said, "a caption reached the log:\n" + said
+assert said.count("SubtitleDisplayPlugin: RuntimeError at ") == 4, said
+assert "_good_loop:" in said and "_show_queued:" in said, said
 print("OK")

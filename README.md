@@ -6,7 +6,8 @@
 Streams, videos, meetings, games and VRChat. Free and offline. No account, no subscription.</p>
 
 Hushsub Translate listens to a browser or app, writes down what is said, translates it, and shows it on your screen
-like YouTube captions. It works live, in 30 languages. Everything runs on your own PC: no audio or text ever leaves it.
+like YouTube captions. It works live, in 30 languages. Everything runs on your own PC: no audio or text leaves it,
+unless you turn on the VRChat chatbox.
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%2010%2F11-2ea44f?style=for-the-badge&logo=windows)](https://github.com/peng-win0/hushsub-translate/archive/refs/heads/main.zip)
 
@@ -108,15 +109,16 @@ For work, use Balanced or Accurate. Fast, Lite and CPU use NLLB, which is licens
 
 ## Privacy
 
-Audio is processed on your PC, and nothing is uploaded. Captions are never saved. There is no account, no telemetry
-(usage tracking) and no open network port. Once its models are downloaded, the app works offline.
+Audio is processed on your PC, and nothing is uploaded. Captions are never saved, and the log hides what was said.
+There is no account, no telemetry (usage tracking) and no open network port. Once its models are downloaded, the app
+works offline.
 
 The app goes online only for these:
 
 | When | Where | What for |
 |---|---|---|
 | Install | `contabostorage.com`, `s3.libs.space`, `github.com` | The engine, from Whispering Tiger's servers. `github.com` only checks whether a DNS filter blocks the download. |
-| First start of a mode | The same servers. Fast mode also uses `huggingface.co`. | The speech and translation models. Each is checked against its SHA-256 hash, a fingerprint that proves the file is unchanged. |
+| First start of a mode | The same servers. Fast mode also uses `huggingface.co` and its download servers under `hf.co`. | The speech and translation models. Each is checked against its SHA-256 hash, a fingerprint that proves the file is unchanged. |
 | Updates | `api.github.com`, `github.com` | New versions, only with Update automatically on, or when you press Check for updates. |
 | VRChat chatbox on | `127.0.0.1:9000`, which is VRChat on this PC | Each translated line. The app only sends: nothing listens. VRChat then shows the line to the people near you. |
 

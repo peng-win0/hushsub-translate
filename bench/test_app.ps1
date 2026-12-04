@@ -38,6 +38,12 @@ Show-Help $false
 Set-Theme (-not $script:dark); Set-Theme (-not $script:dark)
 $win.FindName("AppTabButton").IsChecked = $true; $win.FindName("CaptionTabButton").IsChecked = $true
 & $tick
+$about = { $win.FindName("PrivacyPoints").Children[0].Children[1].Text }  # About's first point follows the chatbox switch
+$toggle = { param($on) $chatbox.IsChecked = $on; $chatbox.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+& $toggle $true
+if ((& $about) -notlike "*VRChat chatbox.") { throw "About says nothing is sent with the VRChat chatbox on: $(& $about)" }
+& $toggle $false
+if ((& $about) -notlike "*Nothing is recorded or sent.") { throw "About still names the chatbox once it is off: $(& $about)" }
 $wordsBox.Text += "`r`nx = y"; if (((Word-Lines $wordsBox.Text) -join "`n") -eq $script:savedWords) { throw "unsaved words not noticed" }
 try { ([IO.File]::Open("$PSScriptRoot\app\icon.ico", "Open", "ReadWrite", "Read")).Close() } catch { throw "the open window locks icon.ico: updates would fail" }
 if (@(Test-Path -LiteralPath "$PSScriptRoot\app.ico","$PSScriptRoot\captions.ps1", "$PSScriptRoot\Profiles", "$PSScriptRoot\fonts", "$PSScriptRoot\glossary.txt") -contains $true) { throw "an old file stayed at the top" }
