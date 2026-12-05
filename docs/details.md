@@ -153,7 +153,9 @@ in it is trimmed.
 - **Verified downloads.** Before they are used, the engine and the models are checked against a SHA-256 hash
   (a fingerprint) written into the scripts. So a changed or damaged file on a server is rejected. LFM2 (Fast mode)
   comes from Hugging Face, pinned to one commit, and each of its files is checked against its own hash before it is
-  first used. Updates come only from this repository's GitHub releases, over HTTPS.
+  first used. Updates come only from this repository's GitHub releases, over HTTPS. Newer releases also carry a ZIP
+  with its SHA-256 hash and a signed build record, so people who download by hand can check it (the README's
+  [Check your download](../README.md#check-your-download)).
 - **Model licenses.** For business use, pick Balanced or Accurate (a GPU use setting that gives one, on cards with
   6 GB or more). Fast, Lite and CPU use NLLB-200, which is licensed for non-commercial use only. The app itself is
   MIT-licensed. Check each license below with your legal team.
@@ -231,6 +233,8 @@ instead of waiting for the engine's full pause. The engine uses that result if n
 - GitHub Actions runs the tests on each pull request and each push to `main`, on Python 3.11 like the engine (`.github/workflows/tests.yml`). It also
   checks that every script parses and is plain ASCII, and lints the Python with `ruff check Plugins bench` (see
   `ruff.toml`).
-- `docs/` holds the README's pictures, this page and the [runbook](runbook.md) (releases, rollback, reports).
-- `.github/` holds the issue form, the [security policy](../.github/SECURITY.md), the tests workflow and Dependabot
-  (which keeps the workflow's pinned actions current).
+- `docs/` holds the README's pictures, this page and the [runbook](runbook.md) (releases, rollback, reports,
+  microphone tests).
+- `.github/` holds the issue form, the [security policy](../.github/SECURITY.md), the tests workflow, the release
+  workflow (`release.yml`: it adds a ZIP, its `SHA256SUMS` and a signed build record to the release when its tag is pushed) and Dependabot
+  (which keeps the workflows' pinned actions current).

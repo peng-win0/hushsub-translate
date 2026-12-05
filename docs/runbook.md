@@ -33,9 +33,15 @@ Python 3.11.
 1. Raise `version.txt` (`X.Y.Z`) in the commit that finishes the release, with the change in the subject line
    (`1.4.18: Fast mode never shows a line said before Stop`).
 2. Push to `main` and wait for the Tests workflow to pass.
-3. Tag the commit `vX.Y.Z` and publish a GitHub release for the tag, with short notes. It needs no files: the app's
-   updater downloads the tag's source ZIP, which `.gitattributes` keeps free of `bench/`, `docs/` and the dev files.
-4. Every copy with Update automatically on installs it the next time the app opens, or within a day if the app stays
+3. Tag that commit and push the tag with git: `git tag vX.Y.Z`, then `git push origin vX.Y.Z`. The Release files
+   workflow (`.github/workflows/release.yml`) then checks that the tag matches `version.txt`, builds
+   `hushsub-translate-X.Y.Z.zip` with the same files as the tag's source ZIP (which `.gitattributes` keeps free of
+   `bench/`, `docs/` and the dev files), writes `SHA256SUMS`, signs a build record (an attestation) for the ZIP and
+   adds both files to a draft release for the tag. If the release already exists, it adds them there. Make the tag
+   with git, not on the release page: GitHub doesn't say whether a tag made there starts the workflow.
+4. Once the workflow has passed, open the draft, add short notes and publish it. The app's updater still downloads
+   the tag's source ZIP. The two files are for people who download by hand (the README's "Check your download").
+5. Every copy with Update automatically on installs it the next time the app opens, or within a day if the app stays
    open (once no captions run). Before it replaces a file, the updater checks the version and that every script
    parses.
 
@@ -72,6 +78,21 @@ what was said. Most reports match one of the README's troubleshooting entries.
   `LFM2_REVISION` and every file's SHA-256 in `LFM2_SHA256`, in the plugin (only the files listed there are
   downloaded; each install checks its files again at its next start, as its `checked.txt` names the old commit). First, measure it against the current one
   with the kit in `bench/`.
+
+## A microphone test
+
+Windows can change a microphone's sound before the app hears it. Before testing Listen to: Microphone, turn off the
+mic's audio enhancements, as [Microsoft describes](https://support.microsoft.com/en-us/office/disable-audio-enhancements):
+
+1. Open Start > Settings > System > Sound, select the microphone under Input, then Device Properties > Additional
+   device properties.
+2. On the Enhancements tab, check Disable all enhancements (or Disable all sound effects) and press OK. If that tab
+   doesn't have it, uncheck Enable audio enhancements on the Advanced tab.
+3. Repeat for each microphone.
+
+Windows 11 also has Voice Clarity, which removes echo, noise and room sound. It is on by default for apps that use
+Windows' call mode (the Communications signal processing mode). Microsoft doesn't say whether the steps above turn
+it off, so note the Windows version and how enhancements were set with each test's results.
 
 ## CI fails
 

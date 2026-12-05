@@ -1,0 +1,80 @@
+# Builds the release ZIP, writes SHA256SUMS and signs a build record (an attestation) for the ZIP.
+# A pushed vX.Y.Z tag adds both files to that release (a draft if there is none yet).
+# Pull requests run the same build and checks, and stop before the upload.
+name: Release files
+on:
+  push:
+    tags: ['v*.*.*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write  # signs the attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the ZIP and SHA256SUMS
+        run: |
+          version=$(tr -d '\r\n' < version.txt)
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version.txt ($version)"; exit 1
+          fi
+          name=hushsub-translate-$version
+          mkdir dist
+          git archive --format=zip --prefix="$name/" -o "dist/$name.zip" HEAD
+          cd dist
+          sha256sum "$name.zip" > SHA256SUMS
+          cat SHA256SUMS
+      - name: Same files as GitHub's own ZIP of this commit (the one the updater downloads)
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then ref=$GITHUB_REF; else ref=$GITHUB_SHA; fi
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/github.zip" "https://github.com/$GITHUB_REPOSITORY/archive/$ref.zip"
+          mkdir "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
+          unzip -q dist/*.zip -d "$RUNNER_TEMP/a"
+          unzip -q "$RUNNER_TEMP/github.zip" -d "$RUNNER_TEMP/b"
+          diff -r "$RUNNER_TEMP"/a/* "$RUNNER_TEMP"/b/*
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        # forks and Dependabot get no id-token
+        if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
+        with:
+          subject-path: dist/*.zip
+      - name: Check the attestation the way the README does
+        if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh attestation verify dist/*.zip --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+  upload:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Add the files to the release (a draft if there is none yet)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --draft --verify-tag --title "Hushsub Translate ${TAG#v}" --notes ""
+          fi
