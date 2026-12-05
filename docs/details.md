@@ -180,16 +180,16 @@ way the app uses the engine. The details:
   crafted model file. The app loads only the hash-checked models above (MiLMMT is converted on the PC from its
   checked download). So they are out of reach unless someone can already write to the app's folder, and that person
   could replace the engine itself anyway.
-- **Updates to these libraries** come with Whispering Tiger's releases. 1.3.20.1 is its latest (checked 2026-11-05).
+- **Updates to these libraries** come with Whispering Tiger's releases. 1.3.20.1 is its latest (checked 2026-12-04).
   The app moves to a new engine release once it has been tested.
-- **The full scan:** on 2026-11-05, [OSV.dev](https://osv.dev) listed 183 advisories on 22 of the engine's 132 Python
+- **The full scan:** on 2026-12-04, [OSV.dev](https://osv.dev) listed 217 advisories on 22 of the engine's 132 Python
   packages (`node bench/osv.mjs --list` prints them). Grouped by what each one needs:
   - *A crafted model file in the app's folder*, the same condition as CTranslate2's: PyTorch 2.7.1
     ([CVE-2026-24747](https://github.com/advisories/GHSA-63cw-57p8-fm3p), an untrusted checkpoint), sentencepiece
     0.2.0, and the model loaders of NeMo, Lightning, mamba-ssm, flash-attn, Accelerate and Diffusers.
-  - *A request to a server in the engine*: vLLM 0.9.1 (65 of the 183), Starlette, Werkzeug, Lightning's app server,
+  - *A request to a server in the engine*: vLLM 0.9.1 (65 of the 217), Starlette, Werkzeug, Lightning's app server,
     protobuf's JSON parser, OpenTelemetry. Nothing listens on a port, so none of them gets a request.
-  - *A crafted image, document or data file*: Pillow 11.1.0 (55), pyarrow, datasets, fsspec, NLTK. The app opens
+  - *A crafted image, document or data file*: Pillow 11.1.0 (57), NLTK 3.10.3 (33), pyarrow, datasets, fsspec. The app opens
     no such file.
   - *A hostile download server*: urllib3 1.26.18 and requests 2.32.3. They can take part only when Python fetches a
     model: LFM2 from Hugging Face, or NLLB if the app's own download was skipped (the engine's downloader then checks
