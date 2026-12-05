@@ -189,8 +189,8 @@ way the app uses the engine. The details:
     0.2.0, and the model loaders of NeMo, Lightning, mamba-ssm, flash-attn, Accelerate and Diffusers.
   - *A request to a server in the engine*: vLLM 0.9.1 (65 of the 217), Starlette, Werkzeug, Lightning's app server,
     protobuf's JSON parser, OpenTelemetry. Nothing listens on a port, so none of them gets a request.
-  - *A crafted image, document or data file*: Pillow 11.1.0 (57), NLTK 3.10.3 (33), pyarrow, datasets, fsspec. The app opens
-    no such file.
+  - *A crafted image, document or data file*: Pillow 11.1.0 (57), NLTK 3.10.3 (33), pyarrow, datasets, fsspec. The
+    app opens no such file.
   - *A hostile download server*: urllib3 1.26.18 and requests 2.32.3. They can take part only when Python fetches a
     model: LFM2 from Hugging Face, or NLLB if the app's own download was skipped (the engine's downloader then checks
     its hash). The app downloads the other models first, with Windows' curl. Every download goes over HTTPS to fixed
