@@ -37,10 +37,11 @@ Python 3.11.
    workflow (`.github/workflows/release.yml`) then checks that the tag matches `version.txt`, builds
    `hushsub-translate-X.Y.Z.zip` with the same files as the tag's source ZIP (which `.gitattributes` keeps free of
    `bench/`, `docs/` and the dev files), writes `SHA256SUMS`, signs a build record (an attestation) for the ZIP and
-   adds both files to a draft release for the tag. If the release already exists, it adds them there. Make the tag
-   with git, not on the release page: GitHub doesn't say whether a tag made there starts the workflow.
-4. Once the workflow has passed, open the draft, add short notes and publish it. The app's updater still downloads
-   the tag's source ZIP. The two files are for people who download by hand (the README's "Check your download").
+   adds the ZIP and `SHA256SUMS` to a draft release for the tag. If the release already exists, it adds them there.
+   Make the tag with git, not on the release page: GitHub doesn't say whether a tag made there starts the workflow.
+4. Once the workflow has passed, open the release (a draft, unless you made it earlier), add short notes and publish
+   it. The app's updater still downloads the tag's source ZIP. The two files are for people who download by hand
+   (the README's "Check your download").
 5. Every copy with Update automatically on installs it the next time the app opens, or within a day if the app stays
    open (once no captions run). Before it replaces a file, the updater checks the version and that every script
    parses.
@@ -82,13 +83,17 @@ what was said. Most reports match one of the README's troubleshooting entries.
 ## A microphone test
 
 Windows can change a microphone's sound before the app hears it. Before testing Listen to: Microphone, turn off the
-mic's audio enhancements, as [Microsoft describes](https://support.microsoft.com/en-us/office/disable-audio-enhancements):
+mic's audio enhancements. On Windows 11:
 
-1. Open Start > Settings > System > Sound, select the microphone under Input, then Device Properties > Additional
-   device properties.
-2. On the Enhancements tab, check Disable all enhancements (or Disable all sound effects) and press OK. If that tab
-   doesn't have it, uncheck Enable audio enhancements on the Advanced tab.
-3. Repeat for each microphone.
+1. Open Start > Settings > System > Sound and, under Input, select the microphone to see its properties.
+2. If that page has an Audio enhancements drop-down, set it to Off. Microsoft describes this drop-down for
+   [speakers and headphones](https://support.microsoft.com/en-us/windows/hardware/audio/fix-sound-or-audio-problems-in-windows);
+   a microphone's page may not have it.
+3. If it doesn't, go back to the Sound page and, under Advanced, select More sound settings. On the Recording tab,
+   select the microphone, then Properties. On the Enhancements tab, check Disable all enhancements (or Disable all
+   sound effects) and press OK. If that tab doesn't have it, uncheck Enable audio enhancements on the Advanced tab
+   ([Microsoft's steps](https://support.microsoft.com/en-us/office/disable-audio-enhancements)).
+4. Repeat for each microphone.
 
 Windows 11 also has Voice Clarity, which removes echo, noise and room sound. It is on by default for apps that use
 Windows' call mode (the Communications signal processing mode). Microsoft doesn't say whether the steps above turn
@@ -98,3 +103,8 @@ it off, so note the Windows version and how enhancements were set with each test
 
 Run the failing step's command locally (see above). If only CI fails, compare its Python (3.11) and PowerShell (5.1)
 with yours. Dependabot opens a pull request each month for the pinned actions: merge it once its checks pass.
+
+The Release files workflow also runs for a pull request that changes `release.yml`, `.gitattributes` or
+`version.txt`, and stops before the upload. Dependabot's pull requests skip its signing steps, so a new
+`actions/attest` version first signs in your own next pull request that changes one of those files, or else at the
+next tag.

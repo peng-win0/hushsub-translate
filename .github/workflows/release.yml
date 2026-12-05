@@ -1,11 +1,12 @@
 # Builds the release ZIP, writes SHA256SUMS and signs a build record (an attestation) for the ZIP.
-# A pushed vX.Y.Z tag adds both files to that release (a draft if there is none yet).
-# Pull requests run the same build and checks, and stop before the upload.
+# A pushed vX.Y.Z tag adds the ZIP and SHA256SUMS to that release (a draft if there is none yet).
+# A pull request that changes the files below runs the same build without the tag check, and stops before the upload.
 name: Release files
 on:
   push:
     tags: ['v*.*.*']
   pull_request:
+    paths: ['.github/workflows/release.yml', '.gitattributes', 'version.txt']
 permissions:
   contents: read
 jobs:
@@ -41,7 +42,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/github.zip" -d "$RUNNER_TEMP/b"
           diff -r "$RUNNER_TEMP"/a/* "$RUNNER_TEMP"/b/*
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
-        # forks and Dependabot get no id-token
+        # pull requests from forks and Dependabot have a read-only token by default, so they skip the signing steps
         if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
         with:
           subject-path: dist/*.zip

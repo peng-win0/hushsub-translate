@@ -128,8 +128,9 @@ Updates change only the app's scripts. They never touch the engine, the models, 
 
 A file's name can hide what it really is. To be sure you have the ZIP this project built, download it from the
 [releases page](https://github.com/peng-win0/hushsub-translate/releases) instead of with the Download button above,
-which gets the newest code and has no published hash. Newer releases list two files under Assets:
-`hushsub-translate-X.Y.Z.zip` and `SHA256SUMS` (1.7.0 and older don't have them).
+which gets the newest code and has no published hash. Under Assets, newer releases have
+`hushsub-translate-X.Y.Z.zip` and `SHA256SUMS` (1.7.0 and older don't). The Source code links there have no
+published hash either.
 
 Save both in one folder, open PowerShell there and run this, with your version's number:
 
@@ -137,15 +138,16 @@ Save both in one folder, open PowerShell there and run this, with your version's
 (Get-FileHash .\hushsub-translate-1.8.0.zip -Algorithm SHA256).Hash -eq (Get-Content .\SHA256SUMS -Raw).Substring(0, 64)
 ```
 
-`True` means the ZIP is exactly the file the release lists. To also check that GitHub built it from this
-repository's tag, install the [GitHub CLI](https://cli.github.com) and run:
+`True` means your ZIP is the file the release page lists: it wasn't damaged on the way, and it isn't a different
+file from somewhere else. To also check that GitHub built it from this repository's tag, install the
+[GitHub CLI](https://cli.github.com), sign in once with `gh auth login` (it needs a GitHub account) and run:
 
 ```powershell
 gh attestation verify .\hushsub-translate-1.8.0.zip --repo peng-win0/hushsub-translate --source-ref refs/tags/v1.8.0
 ```
 
-It says `Verification succeeded!` when the ZIP matches the signed build record that GitHub Actions made from that tag. Both
-checks show the file is unchanged since it was built here. Neither one makes code safe by itself.
+It says `Verification succeeded!` when the ZIP matches the signed build record that GitHub Actions made from that
+tag, so the file is unchanged since it was built here. Neither check makes code safe by itself.
 
 ## More
 
