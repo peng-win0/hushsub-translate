@@ -101,8 +101,8 @@ def ct2_name(s):
     return struct.pack("<H", len(s) + 1) + s.encode() + b"\0"
 
 
-def ct2_bin(variables, aliases):  # ctranslate2's specs/model_spec.py _serialize, binary version 6
-    out = struct.pack("<I", 6) + ct2_name("TransformerDecoderSpec") + struct.pack("<II", 8, len(variables))
+def ct2_bin(variables, aliases, version=6):  # ctranslate2's specs/model_spec.py _serialize, binary version 6
+    out = struct.pack("<I", version) + ct2_name("TransformerDecoderSpec") + struct.pack("<II", 8, len(variables))
     for name, (shape, dtype, data) in variables.items():
         out += ct2_name(name) + struct.pack(f"<B{len(shape)}IBI", len(shape), *shape, dtype, len(data)) + data
     out += struct.pack("<I", len(aliases))
@@ -165,12 +165,16 @@ def generator(folder, **kw):
 
 saved = sys.modules.get("ctranslate2"), sys.modules.get("transformers"), sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, \
     sys.stdout, sys.stderr
+disk_usage = sdp.shutil.disk_usage
 log = io.StringIO()
+box = []  # what the patch of a cut-off model.bin returned
 try:
     sys.modules["ctranslate2"] = types.SimpleNamespace(get_cuda_device_count=lambda: 0, Generator=generator)
     sys.modules["transformers"] = fakes["transformers"]
     sys.stdout = sys.stderr = log
-    with tempfile.TemporaryDirectory() as hf, tempfile.TemporaryDirectory() as ct2, tempfile.TemporaryDirectory() as one:
+    with tempfile.TemporaryDirectory() as hf, tempfile.TemporaryDirectory() as ct2, tempfile.TemporaryDirectory() as one, \
+            tempfile.TemporaryDirectory() as full, tempfile.TemporaryDirectory() as v5, \
+            tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cut:
         sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR = hf, ct2
         put(hf, "config.json", json.dumps(config_4b).encode())
         put(ct2, "model.bin", ct2_bin(old, links))  # converted by an earlier version
@@ -180,6 +184,22 @@ try:
         put(one, "config.json", json.dumps(config_1b).encode())
         put(one, "model.bin", ct2_bin(old, links))
         plain, plain_unchanged = try_patch(one, one), get(one, "model.bin") == ct2_bin(old, links)
+        put(full, "model.bin", ct2_bin(old, links))  # a full disk, and a temp file left by a stop mid-copy
+        put(full, "model.bin.tmp", b"half a copy")
+        sdp.shutil.disk_usage = lambda folder: types.SimpleNamespace(free=0)
+        try:
+            no_room = try_patch(full, hf)
+        finally:
+            sdp.shutil.disk_usage = disk_usage
+        full_unchanged, full_files = get(full, "model.bin") == ct2_bin(old, links), sorted(os.listdir(full))
+        put(v5, "model.bin", ct2_bin(old, links, version=5))  # another layout
+        other, other_unchanged = try_patch(v5, hf), get(v5, "model.bin") == ct2_bin(old, links, version=5)
+        cut_bin = ct2_bin(old, {})[:-6]  # stopped 2 bytes into its last value
+        put(cut, "model.bin", cut_bin)
+        worker = threading.Thread(target=lambda: box.append(try_patch(cut, hf)), daemon=True)  # a hang fails below
+        worker.start()
+        worker.join(20)
+        cut_unchanged, cut_files = get(cut, "model.bin") == cut_bin, sorted(os.listdir(cut))
         os.remove(os.path.join(hf, "config.json"))  # no config to read: it loads as it is
         put(ct2, "model.bin", ct2_bin(old, links))
         no_config = p._load_milmmt(big=True)
@@ -196,6 +216,11 @@ assert left == ["model.bin"], f"a temp file was left: {left}"
 assert again is False and unchanged, f"the RoPE scaling was added again: {again}"
 assert plain is False and plain_unchanged, f"a model without RoPE scaling was changed: {plain}"
 assert no_config is not None and made[1:] == [(old, links)], f"no config.json, and the 4B didn't load: {made[1:]}\n" + said
+assert no_room is False and full_unchanged, f"a full disk got a second copy: {no_room}\n" + said
+assert full_files == ["model.bin"], f"a temp file left by a stop stayed: {full_files}"
+assert other is False and other_unchanged, f"another binary version was changed: {other}"
+assert box and isinstance(box[0], EOFError), f"a cut-off model.bin was not refused: {box}"
+assert cut_unchanged and cut_files == ["model.bin"], f"a failed copy left its temp file: {cut_files}"
 
 
 class Stub(sdp.PluginTranslator):

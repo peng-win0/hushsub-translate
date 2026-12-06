@@ -7,6 +7,7 @@
 import Plugins
 import tkinter as tk
 import tkinter.font as tkfont
+import contextlib
 import hashlib
 import json
 import os
@@ -287,7 +288,8 @@ def add_rope_scaling(ct2_dir, hf_dir):
     full-attention layers: linear, factor 8 for MiLMMT 4B, which then cut lines short (chrF 55.3 against 62.8 on 280
     FLEURS lines; CTranslate2 4.9.2's converter keeps it). The runtime reads a per-layer rotary_scaling_type and
     rotary_scaling_factor, so add them to model.bin (the layout of ctranslate2's specs/model_spec.py _serialize) when
-    it has none. Into a temp file renamed when complete. True if it changed the file."""
+    it has none. Into a temp file renamed when complete, and only with room for that copy plus 1 GB on the disk. True
+    if it changed the file."""
     with open(os.path.join(hf_dir, "config.json"), encoding="utf-8") as f:
         cfg = json.load(f).get("text_config", {})  # the 1B has none: text only, no scaling
     scale = cfg.get("rope_scaling") or {}
@@ -298,12 +300,13 @@ def add_rope_scaling(ct2_dir, hf_dir):
         att = f"decoder/layer_{i}/self_attention/rotary_scaling_"
         add[att + "type"] = b"\x01" + struct.pack("<I", 1) + b"\x00"  # int8, 1 byte: RotaryScalingType.Linear
         add[att + "factor"] = b"\x00" + struct.pack("<If", 4, scale["factor"] if kind == "full_attention" else 1)
-    path = os.path.join(ct2_dir, "model.bin")
+    path, tmp = os.path.join(ct2_dir, "model.bin"), os.path.join(ct2_dir, "model.bin.tmp")
     with open(path, "rb") as f:
         def num(fmt):
             return struct.unpack("<" + fmt, f.read(struct.calcsize(fmt)))[0]
 
-        f.seek(4)  # binary version
+        if num("I") != 6:  # binary version: the layout read here is version 6's
+            return False
         f.seek(num("H"), 1)  # spec name
         f.seek(4, 1)  # spec revision
         head, count = f.tell(), num("I")
@@ -313,9 +316,14 @@ def add_rope_scaling(ct2_dir, hf_dir):
             f.seek(4 * num("B") + 1, 1)  # shape, dtype
             f.seek(num("I"), 1)  # data
         end = f.tell()
-        print(f"SubtitleDisplayPlugin: adding {os.path.basename(ct2_dir)}'s RoPE scaling (once)")
-        f.seek(0)
-        with open(path + ".tmp", "wb") as out:
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(tmp)  # left by a stop mid-copy
+    if shutil.disk_usage(ct2_dir).free < end + (1 << 30):  # never fill the disk
+        print(f"SubtitleDisplayPlugin: no room on the disk to add {os.path.basename(ct2_dir)}'s RoPE scaling")
+        return False
+    print(f"SubtitleDisplayPlugin: adding {os.path.basename(ct2_dir)}'s RoPE scaling (once)")
+    try:
+        with open(path, "rb") as f, open(tmp, "wb") as out:
             out.write(f.read(head) + struct.pack("<I", count + len(add)))
             f.seek(4, 1)
             while f.tell() < end:
@@ -326,7 +334,13 @@ def add_rope_scaling(ct2_dir, hf_dir):
             for name, rest in add.items():  # rank-0 values: name, rank 0, then dtype, byte count and value
                 out.write(struct.pack("<H", len(name) + 1) + name.encode("utf-8") + b"\x00\x00" + rest)
             out.write(f.read())  # the aliases
-    os.replace(path + ".tmp", path)
+            out.flush()
+            os.fsync(out.fileno())  # on disk before the rename: model.bin is never converted again
+        os.replace(tmp, path)
+    except BaseException:  # a full disk, a cut-off model.bin, model.bin in use: no 4 GB leftover
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
     return True
 
 
