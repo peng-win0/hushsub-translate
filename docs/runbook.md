@@ -95,9 +95,15 @@ mic's audio enhancements. On Windows 11:
    ([Microsoft's steps](https://support.microsoft.com/en-us/office/disable-audio-enhancements)).
 4. Repeat for each microphone.
 
-Windows 11 also has Voice Clarity, which removes echo, noise and room sound. It is on by default for apps that use
-Windows' call mode (the Communications signal processing mode). Microsoft doesn't say whether the steps above turn
-it off, so note the Windows version and how enhancements were set with each test's results.
+Windows 11 may also apply Voice Clarity, which cancels echo, suppresses background noise and reduces reverberation.
+Microsoft had it on Surface devices, announced it for more people with
+[Insider build 26040](https://blogs.windows.com/windows-insider/2024/01/26/announcing-windows-11-insider-preview-build-26040-canary-channel/)
+in January 2024, and lists its expanded availability among the changes in
+[Windows 11, version 24H2](https://techcommunity.microsoft.com/blog/windows-itpro-blog/windows-11-version-24h2-what%E2%80%99s-new-for-it-pros/4259108).
+The build 26040 post says it is on by default, can be used by apps in Windows' call mode (the Communications signal
+processing mode), and works for them when the device doesn't offer call-mode processing of its own.
+Neither page says whether the steps above turn it off, and it hasn't been checked whether the engine opens the
+microphone in that mode. So note the Windows version and how enhancements were set with each test's results.
 
 ## CI fails
 

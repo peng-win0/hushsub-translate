@@ -33,7 +33,7 @@ jobs:
           cd dist
           sha256sum "$name.zip" > SHA256SUMS
           cat SHA256SUMS
-      - name: Same files as GitHub's own ZIP of this commit (the one the updater downloads)
+      - name: Same files as GitHub's own ZIP of this commit (for a tag, the one the updater downloads)
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then ref=$GITHUB_REF; else ref=$GITHUB_SHA; fi
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/github.zip" "https://github.com/$GITHUB_REPOSITORY/archive/$ref.zip"
@@ -42,7 +42,8 @@ jobs:
           unzip -q "$RUNNER_TEMP/github.zip" -d "$RUNNER_TEMP/b"
           diff -r "$RUNNER_TEMP"/a/* "$RUNNER_TEMP"/b/*
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
-        # pull requests from forks and Dependabot have a read-only token by default, so they skip the signing steps
+        # skipped for pull requests from forks, whose token is read-only and can't sign, and for Dependabot's,
+        # which this `if` leaves out by choice: signing from a Dependabot run is untested
         if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
         with:
           subject-path: dist/*.zip

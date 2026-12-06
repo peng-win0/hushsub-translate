@@ -139,15 +139,18 @@ Save both in one folder, open PowerShell there and run this, with your version's
 ```
 
 `True` means your ZIP is the file the release page lists: it wasn't damaged on the way, and it isn't a different
-file from somewhere else. To also check that GitHub built it from this repository's tag, install the
-[GitHub CLI](https://cli.github.com), sign in once with `gh auth login` (it needs a GitHub account) and run:
+file from somewhere else. It can't show whether the release page's files were replaced, because `SHA256SUMS` comes
+from that same page; the next check catches that, unless the tag was moved too. To also check that GitHub built it
+from this repository's tag, install the [GitHub CLI](https://cli.github.com), sign in once with `gh auth login` (it
+needs a GitHub account) and run:
 
 ```powershell
 gh attestation verify .\hushsub-translate-1.8.0.zip --repo peng-win0/hushsub-translate --source-ref refs/tags/v1.8.0
 ```
 
 It says `Verification succeeded!` when the ZIP matches the signed build record that GitHub Actions made from that
-tag, so the file is unchanged since it was built here. Neither check makes code safe by itself.
+tag, so the file is unchanged since it was built here. It checks the tag's name, not which commit the tag points
+to, so it trusts whoever can push tags to this repository. Neither check makes code safe by itself.
 
 ## More
 
