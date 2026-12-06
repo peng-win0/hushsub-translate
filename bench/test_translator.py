@@ -1,7 +1,7 @@
 # Offline check: a final equal to a recent or in-flight draft reuses that draft's translation (no second model run),
 # and a queued line keeps the language it was spoken in when spoken "Auto" switches.
 # usage: python bench/test_translator.py
-import hashlib, importlib.util, io, os, re, sys, tempfile, threading, time, types
+import hashlib, importlib.util, io, json, os, re, struct, sys, tempfile, threading, time, types
 
 sys.modules["Plugins"] = types.SimpleNamespace(Base=object)
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Plugins", "subtitle_display_plugin.py")
@@ -92,6 +92,135 @@ assert third is not None and files_c == ["checked.txt", "config.json", "model.sa
 assert fourth is not None and model_d == b"weights" and mark_d == mark_a, \
     f"a file that was never checked stayed: {model_d} {mark_d}\n" + said
 assert set(fetched) == {(sdp.LFM2_REVISION, tuple(pinned))}, f"LFM2 was fetched at another commit or with more files: {fetched}"
+
+
+# MiLMMT 4B's RoPE scaling (linear, factor 8 on its full-attention layers), which the engine's CTranslate2 leaves out
+# of its conversion: added to model.bin before the model loads, also to a copy converted before, and only once. A small
+# model.bin in ctranslate2's layout; the real loader runs, with stand-ins for ctranslate2 and transformers.
+def ct2_name(s):
+    return struct.pack("<H", len(s) + 1) + s.encode() + b"\0"
+
+
+def ct2_bin(variables, aliases, version=6):  # ctranslate2's specs/model_spec.py _serialize, binary version 6
+    out = struct.pack("<I", version) + ct2_name("TransformerDecoderSpec") + struct.pack("<II", 8, len(variables))
+    for name, (shape, dtype, data) in variables.items():
+        out += ct2_name(name) + struct.pack(f"<B{len(shape)}IBI", len(shape), *shape, dtype, len(data)) + data
+    out += struct.pack("<I", len(aliases))
+    for alias, name in aliases.items():
+        out += ct2_name(alias) + ct2_name(name)
+    return out
+
+
+def ct2_read(folder):  # (variables, aliases) as ct2_bin takes them; None for a missing or broken model.bin
+    f = io.BytesIO(get(folder, "model.bin") or b"")
+
+    def num(fmt):
+        return struct.unpack("<" + fmt, f.read(struct.calcsize("<" + fmt)))
+
+    def name():
+        raw = f.read(num("H")[0])
+        return raw[:-1].decode() if raw.endswith(b"\0") else None
+
+    try:
+        num("I"), name(), num("I")
+        variables, aliases = {}, {}
+        for _ in range(num("I")[0]):
+            key = name()
+            shape = num(f"{num('B')[0]}I")
+            dtype, size = num("BI")
+            variables[key] = (shape, dtype, f.read(size))
+        for _ in range(num("I")[0]):
+            alias = name()
+            aliases[alias] = name()
+        return (variables, aliases) if not f.read() else None
+    except (struct.error, ValueError):  # ran out of bytes, or a name isn't text
+        return None
+
+
+def try_patch(ct2_dir, hf_dir):  # an error is returned, so a broken check fails an assertion below
+    try:
+        return sdp.add_rope_scaling(ct2_dir, hf_dir)
+    except Exception as e:
+        return e
+
+
+old = {"decoder/embeddings/weight": ((3, 2), 1, bytes(range(6))),
+       "decoder/layer_0/self_attention/linear_0/weight_scale": ((3,), 0, struct.pack("<3f", 0.5, 1, 2)),
+       "decoder/layer_1/self_attention/rotary_dim": ((), 3, struct.pack("<i", 0))}
+links = {"decoder/projection/weight": "decoder/embeddings/weight"}
+want = dict(old)
+for i, factor in enumerate((1.0, 8.0)):  # layer 1 is the full-attention one
+    want[f"decoder/layer_{i}/self_attention/rotary_scaling_type"] = ((), 1, b"\0")  # int8 RotaryScalingType.Linear
+    want[f"decoder/layer_{i}/self_attention/rotary_scaling_factor"] = ((), 0, struct.pack("<f", factor))  # float32
+layers = ["sliding_attention", "full_attention"]
+config_4b = {"text_config": {"rope_scaling": {"factor": 8.0, "rope_type": "linear"}, "layer_types": layers}}
+config_1b = {"rope_scaling": None, "layer_types": layers}  # the 1B: text only, no scaling
+made = []
+
+
+def generator(folder, **kw):
+    made.append(ct2_read(folder))
+    return "generator"
+
+
+saved = sys.modules.get("ctranslate2"), sys.modules.get("transformers"), sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, \
+    sys.stdout, sys.stderr
+disk_usage = sdp.shutil.disk_usage
+log = io.StringIO()
+box = []  # what the patch of a cut-off model.bin returned
+try:
+    sys.modules["ctranslate2"] = types.SimpleNamespace(get_cuda_device_count=lambda: 0, Generator=generator)
+    sys.modules["transformers"] = fakes["transformers"]
+    sys.stdout = sys.stderr = log
+    with tempfile.TemporaryDirectory() as hf, tempfile.TemporaryDirectory() as ct2, tempfile.TemporaryDirectory() as one, \
+            tempfile.TemporaryDirectory() as full, tempfile.TemporaryDirectory() as v5, \
+            tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cut:
+        sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR = hf, ct2
+        put(hf, "config.json", json.dumps(config_4b).encode())
+        put(ct2, "model.bin", ct2_bin(old, links))  # converted by an earlier version
+        loaded = p._load_milmmt(big=True)
+        patched, left = get(ct2, "model.bin"), sorted(os.listdir(ct2))
+        again, unchanged = try_patch(ct2, hf), get(ct2, "model.bin") == patched  # the next start
+        put(one, "config.json", json.dumps(config_1b).encode())
+        put(one, "model.bin", ct2_bin(old, links))
+        plain, plain_unchanged = try_patch(one, one), get(one, "model.bin") == ct2_bin(old, links)
+        put(full, "model.bin", ct2_bin(old, links))  # a full disk, and a temp file left by a stop mid-copy
+        put(full, "model.bin.tmp", b"half a copy")
+        sdp.shutil.disk_usage = lambda folder: types.SimpleNamespace(free=0)
+        try:
+            no_room = try_patch(full, hf)
+        finally:
+            sdp.shutil.disk_usage = disk_usage
+        full_unchanged, full_files = get(full, "model.bin") == ct2_bin(old, links), sorted(os.listdir(full))
+        put(v5, "model.bin", ct2_bin(old, links, version=5))  # another layout
+        other, other_unchanged = try_patch(v5, hf), get(v5, "model.bin") == ct2_bin(old, links, version=5)
+        cut_bin = ct2_bin(old, {})[:-6]  # stopped 2 bytes into its last value
+        put(cut, "model.bin", cut_bin)
+        worker = threading.Thread(target=lambda: box.append(try_patch(cut, hf)), daemon=True)  # a hang fails below
+        worker.start()
+        worker.join(20)
+        cut_unchanged, cut_files = get(cut, "model.bin") == cut_bin, sorted(os.listdir(cut))
+        os.remove(os.path.join(hf, "config.json"))  # no config to read: it loads as it is
+        put(ct2, "model.bin", ct2_bin(old, links))
+        no_config = p._load_milmmt(big=True)
+finally:
+    for k, v in zip(("ctranslate2", "transformers"), saved):
+        if v is None:
+            sys.modules.pop(k, None)
+        else:
+            sys.modules[k] = v
+    sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, sys.stdout, sys.stderr = saved[2:]
+said = log.getvalue()
+assert loaded is not None and made and made[0] == (want, links), f"the 4B loaded without its RoPE scaling: {made}\n" + said
+assert left == ["model.bin"], f"a temp file was left: {left}"
+assert again is False and unchanged, f"the RoPE scaling was added again: {again}"
+assert plain is False and plain_unchanged, f"a model without RoPE scaling was changed: {plain}"
+assert no_config is not None and made[1:] == [(old, links)], f"no config.json, and the 4B didn't load: {made[1:]}\n" + said
+assert no_room is False and full_unchanged, f"a full disk got a second copy: {no_room}\n" + said
+assert full_files == ["model.bin"], f"a temp file left by a stop stayed: {full_files}"
+assert other is False and other_unchanged, f"another binary version was changed: {other}"
+assert box and isinstance(box[0], EOFError), f"a cut-off model.bin was not refused: {box}"
+assert cut_unchanged and cut_files == ["model.bin"], f"a failed copy left its temp file: {cut_files}"
 
 
 class Stub(sdp.PluginTranslator):
