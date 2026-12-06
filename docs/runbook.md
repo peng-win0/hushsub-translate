@@ -12,6 +12,7 @@ and each push to `main`. They take about 25 s and need no engine, graphics card 
 python bench/test_captions.py
 python bench/test_translator.py
 python bench/test_overlay.py
+python bench/test_judge.py
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_log_privacy.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_update.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_compat.ps1
@@ -23,7 +24,8 @@ ruff check Plugins bench
 ```
 
 CI pins ruff 0.17.6. If you don't have it installed, `uvx ruff@0.17.6 check Plugins bench` runs that same version (it
-downloads ruff the first time).
+downloads ruff the first time). `test_judge.py` needs `pip install anthropic==2.12.0`, as in CI; it talks to a fake
+API, so it needs no key.
 
 Scripts must parse in Windows PowerShell 5.1 and be plain ASCII; CI checks both. The plugin runs on the engine's
 Python 3.11.

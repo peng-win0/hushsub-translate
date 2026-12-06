@@ -16,6 +16,8 @@ each push to `main`, on Python 3.11 like the engine. Run them from the repositor
   `test_compat.ps1` (graphics card, mode, browser and language picks), `test_exe.ps1` (`Hushsub Translate.exe`),
   `test_log_privacy.ps1` (the log hides what was said, and **Copy** in **Show log** hides the folder and user name),
   `test_update.ps1` (updates), `test_zip.ps1` (installing from the ZIP).
+- The bench: `test_judge.py` (`mt/judge.py` against a fake Claude API: what each request sends, each score lands on
+  the right runner, refusals, cut-off answers and API errors). It needs `pip install anthropic==2.12.0`, no key.
 
 ## Benchmarks
 
@@ -35,4 +37,8 @@ with `english.py` or `fleurs.py`.
 - `sh bench/langs.sh`: recognition per language on FLEURS clips (`fleurs.py` fetches 12 per language), about 6 min a
   language. Run it again after a stop and it carries on where it stopped.
 - `sh bench/mt/mt-run.sh`: translation only, on the sentences in `mt/` (`mt/fleurs_mt.py` makes more).
+- `python bench/mt/judge.py bench/mt/out/results.json`: the Claude API scores each runner's translations from 0 to
+  100, blind, against the reference, and writes `results-judged.json`. It sends only the test sentences, their
+  references and the translations. It needs `pip install anthropic==2.12.0` and `ANTHROPIC_API_KEY`, and each run
+  costs money: about $1-3 for 300 sentences and three runners.
 - `node bench/osv.mjs`: known advisories in the engine's Python packages (sends only names and versions to OSV.dev).
