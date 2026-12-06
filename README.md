@@ -124,6 +124,34 @@ The app goes online only for these:
 
 Updates change only the app's scripts. They never touch the engine, the models, your settings or your words.
 
+## Check your download
+
+A file's name can hide what it really is. To be sure you have the ZIP this project built, download it from the
+[releases page](https://github.com/peng-win0/hushsub-translate/releases) instead of with the Download button above,
+which gets the newest code and has no published hash. Under Assets, newer releases have
+`hushsub-translate-X.Y.Z.zip` and `SHA256SUMS` (1.7.0 and older don't). The Source code links there have no
+published hash either.
+
+Save both in one folder, open PowerShell there and run this, with your version's number:
+
+```powershell
+(Get-FileHash .\hushsub-translate-1.8.0.zip -Algorithm SHA256).Hash -eq (Get-Content .\SHA256SUMS -Raw).Substring(0, 64)
+```
+
+`True` means your ZIP is the file the release page lists: it wasn't damaged on the way, and it isn't a different
+file from somewhere else. It can't show whether the release page's files were replaced, because `SHA256SUMS` comes
+from that same page; the next check catches that, unless the tag was moved too. To also check that GitHub built it
+from this repository's tag, install the [GitHub CLI](https://cli.github.com), sign in once with `gh auth login` (it
+needs a GitHub account) and run:
+
+```powershell
+gh attestation verify .\hushsub-translate-1.8.0.zip --repo peng-win0/hushsub-translate --source-ref refs/tags/v1.8.0
+```
+
+It says `Verification succeeded!` when the ZIP matches the signed build record that GitHub Actions made from that
+tag, so the file is unchanged since it was built here. It checks the tag's name, not which commit the tag points
+to, so it trusts whoever can push tags to this repository. Neither check makes code safe by itself.
+
 ## More
 
 [Details](https://github.com/peng-win0/hushsub-translate/blob/main/docs/details.md): which graphics cards work, every
@@ -136,8 +164,8 @@ setting, measurements, using it at work (IT rules, several PCs, update policy, m
   your words and the font.
 - [`Plugins/`](Plugins) has the plugin that translates each line and draws the captions.
 - [`bench/`](bench) has the tests and the benchmark kit. `docs/` has the README's pictures, the details page and the
-  [runbook](docs/runbook.md). `.github/` has the tests workflow, the issue form and the security policy. These three
-  folders aren't in the download.
+  [runbook](docs/runbook.md). `.github/` has the tests and release workflows, the issue form and the security policy.
+  These three folders aren't in the download.
 
 Installing adds what the repository leaves out: `audioWhisper/` (the Whispering Tiger engine) with a few files of its
 own next to it (`markers/`, `websocket_clients/`, `help.bat`, ...), and `toolchain/` (its ffmpeg). Each mode's first
