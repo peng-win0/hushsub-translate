@@ -6,12 +6,13 @@ and how it is built is in [details.md](details.md).
 ## Before any change
 
 Run the offline tests and the lint. They are the same ones CI (the GitHub Actions workflow) runs on each pull request
-and each push to `main`. They take about 25 s and need no engine, graphics card or network:
+and each push to `main`. They take about 60 s and need no engine, graphics card or network:
 
 ```
 python bench/test_captions.py
 python bench/test_translator.py
 python bench/test_overlay.py
+python bench/test_runner.py
 python bench/test_judge.py
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_log_privacy.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_update.ps1

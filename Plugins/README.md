@@ -14,7 +14,7 @@ one on (`SubtitleDisplayPlugin: true`). It runs on the engine's own Python 3.11.
 (a finished line), `stt_intermediate` (a draft), `stt_caption`, `streaming_caption_text`, `on_enable` and `on_disable`
 by name.
 
-The tests in `bench/` load it without the engine (`test_captions.py`, `test_overlay.py`, `test_translator.py`). A
+The tests in `bench/` load it without the engine (`test_captions.py`, `test_overlay.py`, `test_runner.py`, `test_translator.py`). A
 benchmark run puts a temporary `zz_*.py` file here; git ignores it.
 
 This README is on GitHub only: the download leaves it out (`.gitattributes`).
