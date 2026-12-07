@@ -732,6 +732,115 @@ def short_window():
     fwt.pad_or_trim = pad_or_trim
 
 
+# AMD and Intel GPUs (plugin setting whisper_vulkan): Whisper large-v3-turbo runs in hushwhisper.exe, whisper.cpp
+# v1.9.6 with Vulkan, beside the engine. It loads the model once and answers on its own stdin and stdout: no port, no
+# file written. If it doesn't start, or stops answering, the engine's own Whisper loads on the CPU, as in CPU mode.
+RUNNER_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".cache", "hushwhisper")
+RUNNER_EXE = os.path.join(RUNNER_DIR, "hushwhisper.exe")
+RUNNER_MODEL = os.path.join(RUNNER_DIR, "ggml-large-v3-turbo-q8_0.bin")
+RUNNER_START = 120  # s to load the model
+RUNNER_WAIT = 60  # s for one line, temperature fallback included (bench on a Radeon 780M: at most 9.4 s)
+RUNNER_MAX_TOKENS = 0  # per segment; 0 = no cap
+
+
+class WhisperRunner:
+    """hushwhisper.exe in place of faster-whisper's WhisperModel: the same transcribe() call, (segments, info) back.
+    One line at a time (the engine's final pass and the early one can overlap). When it fails to answer it is stopped,
+    and fallback() (it loads the engine's Whisper) takes that line and every later one."""
+
+    def __init__(self, fallback):
+        import subprocess
+        self.fallback, self.backup, self.lock, self.lines = fallback, None, threading.Lock(), queue.Queue()
+        # stderr has only the libraries' logs; it goes nowhere, like the captions. It shares the engine's console (hidden),
+        # so closing that console ends it with the engine.
+        self.p = subprocess.Popen([RUNNER_EXE, RUNNER_MODEL], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL)
+        threading.Thread(target=self._read, daemon=True).start()
+        if self._line(RUNNER_START) != b"READY":
+            self.stop()
+            raise RuntimeError("no READY")
+
+    def _read(self):
+        for line in self.p.stdout:
+            self.lines.put(line.rstrip(b"\r\n"))
+        self.lines.put(None)  # it ended
+
+    def _line(self, wait):
+        try:
+            return self.lines.get(timeout=wait)
+        except queue.Empty:
+            return None
+
+    def stop(self):
+        with contextlib.suppress(OSError):
+            self.p.kill()
+        self.p = None
+
+    def transcribe(self, audio, **kw):
+        with self.lock:
+            if self.p is not None:
+                try:
+                    return self._ask(audio, kw)
+                except Exception as e:  # noqa: BLE001 - any failure: the engine's own Whisper takes over
+                    print_error(e)
+                    self.stop()
+            if self.backup is None:
+                self.backup = self.fallback()
+        # the line that failed keeps the large-v3 log-prob threshold (+0.3) on Whisper small; later lines get small's own
+        return self.backup.transcribe(audio, **kw)
+
+    def _ask(self, audio, kw):
+        import types
+
+        import numpy as np
+        a = np.ascontiguousarray(audio, dtype="<f4")
+        t = kw["temperature"]
+        inc = t[1] - t[0] if isinstance(t, (list, tuple)) and len(t) > 1 else 0  # the engine's steps are even
+        self.p.stdin.write(f"{a.size} {kw.get('language') or 'auto'} {inc:g} {float(kw['log_prob_threshold']):g} "
+                           f"{float(kw['no_speech_threshold']):g} {kw['beam_size']} {RUNNER_MAX_TOKENS}\n"
+                           .encode() + a.tobytes())
+        self.p.stdin.flush()
+        f = (self._line(RUNNER_WAIT) or b"").split(b" ")
+        if f[0] != b"OK":
+            raise RuntimeError("no answer")
+        if len(f) != 4 + 4 * int(f[3]):
+            raise RuntimeError("bad answer")
+        segments = [types.SimpleNamespace(start=int(f[i]) / 100, end=int(f[i + 1]) / 100, no_speech_prob=float(f[i + 2]),
+                                          text="" if f[i + 3] == b"-" else bytes.fromhex(f[i + 3].decode()).decode("utf-8", "ignore"))
+                    for i in range(4, len(f), 4)]
+        language = kw.get("language") or (None if f[2] == b"-" else f[2].decode())
+        return segments, types.SimpleNamespace(language=language, language_probability=1.0 if kw.get("language") else None)
+
+
+def vulkan_whisper():
+    """Makes the engine's Whisper loader start WhisperRunner; if the runner can't start (no Vulkan driver, a file
+    missing), the engine's own Whisper loads as before. Plugins start before the engine loads Whisper."""
+    import sys
+    cls = getattr(sys.modules.get("Models.STT.faster_whisper"), "FasterWhisper", None)
+    if not hasattr(cls, "load_model"):
+        return
+    orig = cls.load_model
+
+    def load_model(self, model, device="cpu", compute_type="float32", cpu_threads=0, num_workers=1, device_index=0):
+        args = (model, device, compute_type, cpu_threads, num_workers, device_index)
+
+        def fallback():
+            print("SubtitleDisplayPlugin: GPU Whisper stopped; Whisper on the CPU from here")
+            orig(self, *args)
+            return self.model
+        try:
+            runner = WhisperRunner(fallback)
+        except Exception as e:  # noqa: BLE001 - CPU mode
+            print_error(e)
+            print("SubtitleDisplayPlugin: GPU Whisper did not start; Whisper on the CPU")
+            return orig(self, *args)
+        self.loaded_model_size = "large-v3-turbo"  # the engine reads "-v3": log-prob threshold +0.3, as in the bench
+        self.model = runner
+        print("SubtitleDisplayPlugin: Whisper large-v3-turbo on the GPU (Vulkan)")
+
+    cls.load_model = load_model
+
+
 class PluginTranslator:
     """Translates inside the plugin when the engine sends untranslated text (profile `txt_translate: false`).
 
@@ -1540,6 +1649,8 @@ class SubtitleDisplayPlugin(Plugins.Base):
                 # profile), milmmt4b = MiLMMT-4B int8 (3.8 GB, ~0.6 s, clearly better than the 1B).
                 "plugin_translation_upgrade": False,
                 "plugin_translation_upgrade_model": {"type": "select", "value": "lfm2", "values": ["lfm2", "milmmt4b"]},
+                # Whisper large-v3-turbo on an AMD or Intel GPU (see WhisperRunner); off unless a profile turns it on
+                "whisper_vulkan": False,
 
                 # Position
                 "top": 30,
@@ -1557,7 +1668,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
                 "opacity": {"type": "slider", "min": -0.01, "max": 1.0, "step": 0.01, "value": -0.01},
             },
             settings_groups={
-                "General": ["transcription_keep_last", "transcription_limit", "transcription_display_time", "transcription_display_source_transcript", "reverse_order_transcriptions", "extra_intermediate_line", "streaming_max_characters", "plugin_translation", "plugin_translation_fast_device", "plugin_translation_fast_model", "plugin_translation_upgrade", "plugin_translation_upgrade_model"],
+                "General": ["transcription_keep_last", "transcription_limit", "transcription_display_time", "transcription_display_source_transcript", "reverse_order_transcriptions", "extra_intermediate_line", "streaming_max_characters", "plugin_translation", "plugin_translation_fast_device", "plugin_translation_fast_model", "plugin_translation_upgrade", "plugin_translation_upgrade_model", "whisper_vulkan"],
                 "Position": ["top", "bottom", "window_width", "window_height", "x_position", "y_position"],
                 "Styling": ["font_size", "font_color", "transparency_color", "font_background_color", "opacity"],
             }
@@ -1586,6 +1697,8 @@ class SubtitleDisplayPlugin(Plugins.Base):
 
         if self.is_enabled(False) and not EARLY_FINAL_STARTED:
             EARLY_FINAL_STARTED.append(True)
+            if self.get_plugin_setting("whisper_vulkan"):
+                vulkan_whisper()
             threading.Thread(target=early_final, daemon=True).start()
             threading.Thread(target=short_window, daemon=True).start()
 

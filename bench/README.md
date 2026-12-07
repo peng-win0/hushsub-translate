@@ -4,14 +4,15 @@ For working on the app. The download leaves `bench/` out, so it is never install
 
 ## Tests
 
-Offline (no engine, graphics card or network), about 25 s in all. GitHub Actions runs them on each pull request and
+Offline (no engine, graphics card or network), about 60 s in all. GitHub Actions runs them on each pull request and
 each push to `main`, on Python 3.11 like the engine. Run them from the repository folder as listed in the runbook's
 [Before any change](../docs/runbook.md#before-any-change).
 
 - The plugin: `test_captions.py` (the roll-up never re-wraps a line), `test_translator.py` (a final reuses its
   draft's translation, lines show in order, an error never puts a caption in the log, an LFM2 file loads
   only after its hash check), `test_overlay.py` (the caption window and its style, off-screen; an error in it never
-  quotes a caption).
+  quotes a caption), `test_runner.py` (Whisper on an AMD or Intel graphics card, against a fake `hushwhisper.exe`:
+  the engine's own Whisper takes over when it doesn't start, fails or hangs, and its log goes nowhere).
 - The app: `test_app.ps1` (the window builds, Help draws the README), `test_a11y.ps1` (a screen reader hears each new status once),
   `test_compat.ps1` (graphics card, mode, browser and language picks), `test_exe.ps1` (`Hushsub Translate.exe`),
   `test_log_privacy.ps1` (the log hides what was said, and **Copy** in **Show log** hides the folder and user name),
