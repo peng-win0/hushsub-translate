@@ -151,6 +151,15 @@ assert rs[0]["bigmt_judge_note"] == "fine", rs[0]
 assert st["chunks"] == 2 and st["cache_read"] == 900 and st["cache_write"] == 900 and st["stopped"] is None, st
 assert st["fallback"] == 0 and st["models"] == {"claude-opus-5-5"}, st
 
+# A row with no reference (sentences.json's reazon set has none): sent without one, and still scored.
+s = Server(reply(grade()))
+rs = [{k: v for k, v in rows()[0].items() if k != "ref"}]
+r = run(lambda: judge.judge(rs, judge.make_client(**s.kw())))
+assert r[0] == "returned", r
+item = json.loads(s.bodies[0]["messages"][0]["content"])[0]
+assert set(item) == {"id", "source", "candidates"} and item["source"] == "おはよう", item
+assert scores(rs) == [(70, 100)], scores(rs)
+
 # A fallback mid-answer: the declined model's partial text comes before the fallback block and is not parsed.
 def midway(body):
     return [{"type": "text", "text": '{"items": [{"id": 0, "sc'},

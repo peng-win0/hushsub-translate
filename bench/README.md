@@ -38,7 +38,7 @@ with `english.py` or `fleurs.py`.
   language. Run it again after a stop and it carries on where it stopped.
 - `sh bench/mt/mt-run.sh`: translation only, on the sentences in `mt/` (`mt/fleurs_mt.py` makes more).
 - `python bench/mt/judge.py bench/mt/out/results.json`: the Claude API scores each runner's translations from 0 to
-  100, blind, against the reference, and writes `results-judged.json`. It sends only the test sentences, their
-  references and the translations. It needs `pip install anthropic==2.12.0` and `ANTHROPIC_API_KEY`, and each run
-  costs money: about $1-3 for 300 sentences and three runners.
+  100, blind, against the reference (or the source alone where a row has none), and writes `results-judged.json`.
+  It sends only the test sentences, their references and the translations. It needs `pip install anthropic==2.12.0`
+  and `ANTHROPIC_API_KEY`, and each run costs money: about $1-3 for 300 sentences and three runners.
 - `node bench/osv.mjs`: known advisories in the engine's Python packages (sends only names and versions to OSV.dev).
