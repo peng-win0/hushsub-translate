@@ -1,13 +1,14 @@
-// hushwhisper: Whisper on whisper.cpp v1.9.6 with Vulkan, for the app's AMD and Intel GPU mode (Windows). The plugin
-// starts it (plugin setting whisper_vulkan) and talks to it over stdin and stdout: no port, no file written.
+// hushwhisper: Whisper on whisper.cpp v1.9.6 with Vulkan, for AMD and Intel graphics on Windows. The plugin starts it
+// when its setting whisper_vulkan is on (off by default) and talks to it over stdin and stdout: no port, no file
+// written.
 // Loads the model once, prints READY, then answers one request at a time:
 //   request: a line "<samples> <language or auto> <temperature step, 0 = no fallback> <log-prob threshold>
 //            <no-speech threshold> <beam size> <max tokens per segment, 0 = no cap>", then <samples> float32
 //            (little-endian, mono, 16 kHz).
 //   reply:   one line "OK <ms> <language> <segments>", then per segment " <t0> <t1> <no-speech prob> <text as hex>"
-//            (times in 10 ms steps), or "ERR <reason>". After a bad request line it exits, as the audio after it
-//            can't be skipped safely.
-// Exit 3 when there is no Vulkan GPU. Decoding as the most accurate of three setups measured on a Radeon 780M
+//            (times in 10 ms steps; <language> is "-" when none was found, an empty text is "-"), or
+//            "ERR <reason>". After a bad request line it exits, as the audio after it can't be skipped safely.
+// Exit 3 when Vulkan finds no GPU; without the graphics driver's vulkan-1.dll, Windows can't start it. Decoding as the most accurate of three setups measured on a Radeon 780M
 // (whisper-cli -bo 1 -mc 0 -sns, timestamps and temperature fallback on). stdout belongs to the replies: whatever
 // the libraries print goes to stderr.
 #include "ggml-backend.h"
