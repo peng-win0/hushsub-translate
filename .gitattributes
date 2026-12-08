@@ -4,6 +4,7 @@
 bench/ export-ignore
 docs/ export-ignore
 .github/ export-ignore
+runner/ export-ignore
 .gitignore export-ignore
 .gitattributes export-ignore
 ruff.toml export-ignore

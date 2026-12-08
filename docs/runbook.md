@@ -83,6 +83,21 @@ what was said. Most reports match one of the README's troubleshooting entries.
   downloaded; each install checks its files again at its next start, as its `checked.txt` names the old commit). First, measure it against the current one
   with the kit in `bench/`.
 
+## The GPU Whisper runner
+
+`hushwhisper.exe` runs Whisper large-v3-turbo with whisper.cpp on Vulkan, for AMD and Intel graphics cards. Its source
+is in `runner/`. The versions of whisper.cpp and the Vulkan SDK are pinned in `.github/workflows/runner.yml`.
+
+- **A pull request** that changes `runner/` or that workflow builds it on GitHub's Windows runner. The build fails if
+  the program imports any DLL other than the graphics driver's `vulkan-1.dll` and Windows' `KERNEL32.dll` and
+  `ADVAPI32.dll`. That is why OpenMP is off: it would need `VCOMP140.DLL` from the Visual C++ runtime.
+- **To publish a build,** push a new tag with git: `git tag runner-vN` (N one higher than the last), then
+  `git push origin runner-vN`. The workflow builds the program, signs a build record (an attestation) for it, checks
+  that record, and puts `hushwhisper.exe` and its `SHA256SUMS` in a draft prerelease for the tag. Publish it as a
+  prerelease. A prerelease is never the "latest" release, the one the app's updater reads.
+- **The workflow never replaces a released file,** so a SHA-256 pinned to it stays valid. If a release for the tag
+  already exists, or the check for one fails, the workflow fails. For a new build, push a new `runner-vN`.
+
 ## A microphone test
 
 Windows can change a microphone's sound before the app hears it. Before testing Listen to: Microphone, turn off the

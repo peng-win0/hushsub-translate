@@ -14,6 +14,8 @@
 !/bench/
 !/docs/
 !/.github/
+!/runner/
+/runner/whisper.cpp/
 /Plugins/zz_*
 __pycache__/
 /bench/clips/

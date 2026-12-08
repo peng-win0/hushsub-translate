@@ -237,5 +237,8 @@ instead of waiting for the engine's full pause. The engine uses that result if n
   microphone tests).
 - `.github/` holds the issue form, the [security policy](../.github/SECURITY.md), the tests workflow, the release
   workflow (`release.yml`: when a release's tag is pushed, it builds a ZIP, signs a build record for it and adds the
-  ZIP and its `SHA256SUMS` to the release) and Dependabot
+  ZIP and its `SHA256SUMS` to the release), the runner workflow (below) and Dependabot
   (which keeps the workflows' pinned actions current).
+- `runner/` is the source of `hushwhisper.exe`, a small program that runs Whisper on AMD and Intel graphics cards
+  (whisper.cpp with Vulkan) beside the engine. `.github/workflows/runner.yml` builds it; see the runbook's
+  [GPU Whisper runner](runbook.md#the-gpu-whisper-runner). No mode uses it yet.
