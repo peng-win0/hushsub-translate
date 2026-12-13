@@ -78,7 +78,8 @@ what was said. Most reports match one of the README's troubleshooting entries.
     `on_enable`, `on_disable`) still exist, and the profile keys that `app/captions.ps1` and `CaptionsApp.ps1` write.
   - Run `node bench/osv.mjs` (it sends only package names and versions to OSV.dev) and update the counts in
     `docs/details.md`, "Known issues in the engine's libraries".
-- **A model:** change its entry (`File`, `Size`, `Sha`) at the top of `app/captions.ps1`. For LFM2, change
+- **A model:** change its entry (`File`, or `Url` for a single file, plus `Size` and `Sha`) at the top of
+  `app/captions.ps1`. For LFM2, change
   `LFM2_REVISION` and every file's SHA-256 in `LFM2_SHA256`, in the plugin (only the files listed there are
   downloaded; each install checks its files again at its next start, as its `checked.txt` names the old commit). First, measure it against the current one
   with the kit in `bench/`.
@@ -97,6 +98,10 @@ is in `runner/`. The versions of whisper.cpp and the Vulkan SDK are pinned in `.
   prerelease. A prerelease is never the "latest" release, the one the app's updater reads.
 - **The workflow never replaces a released file,** so a SHA-256 pinned to it stays valid. If a release for the tag
   already exists, or the check for one fails, the workflow fails. For a new build, push a new `runner-vN`.
+- **The app takes one build:** `$runner` in `app/captions.ps1` names its address, size and SHA-256 (from the
+  release's `SHA256SUMS`). After publishing a new build, change all three, then run the AMD/Intel mode once. The app
+  fetches the file again when the copy it has is not that size, so the new build replaces the old one at the next
+  Start; a new build of exactly the old size would not.
 
 ## A microphone test
 

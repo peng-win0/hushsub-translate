@@ -9,7 +9,7 @@ they fit together: [How it works](../docs/details.md#how-it-works).
 | `captions.ps1` | Runs the engine: downloads the mode's models, finds the audio, starts it again after a crash. |
 | `update.ps1` | Installs a newer GitHub release, with **Update automatically** on or after **Check for updates**. |
 | `launcher.cs` | Source of `Hushsub Translate.exe`, which the app builds with Windows' C# compiler. |
-| `Profiles/` | The engine's settings for each mode: Accurate, Balanced, Fast, Lite and CPU. The engine rewrites its profile on start, so close it before editing one. |
+| `Profiles/` | The engine's settings for each mode: Accurate, Balanced, Fast, Lite and CPU, and `vulkan.yaml` for an AMD/Intel mode that is still off. The engine rewrites its profile on start, so close it before editing one. |
 | `glossary.txt` | Your words, `term = what to translate instead`. Edited in the app under **Your words**. |
 | `fake-lines.txt` | Lines Whisper makes up during silence or music, like "Thanks for watching". A caption that is exactly one of them is dropped. |
 | `fonts/` | Google Sans Flex, the app's font, and its license (`OFL.txt`). |

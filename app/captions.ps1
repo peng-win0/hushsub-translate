@@ -160,28 +160,39 @@ $translator = @{
 }
 $translator.fast = $translator.lite  # + LFM2, which the plugin fetches from Hugging Face
 $translator.cpu = $translator.lite
+$translator.vulkan = $translator.lite
+# AMD/Intel mode: the plugin's Whisper program (whisper.cpp with Vulkan, built from runner/ by this repo's public
+# workflow) and its model, each one file from one pinned address, put in place only once its SHA-256 matches
+$runner = @{ Label = "GPU speech recognition program"; Url = "https://github.com/peng-win0/hushsub-translate/releases/download/runner-v1/hushwhisper.exe"
+             Size = 44336640; Into = "hushwhisper"; Sha = "4632AFD20A8EEC52598609889B173A974DF1A0BBB98799E8DE9BCE96F13F5950"; Done = "hushwhisper\hushwhisper.exe" }
+$whisperGgml = @{ Label = "speech recognition (GPU)"; Url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q8_0.bin"
+                  Size = 874188075; Into = "hushwhisper"; Sha = "317EB69C11673C9DE1E1F0D459B253999804EC71AC4C23C17ECF5FBE24E259A1"; Done = "hushwhisper\ggml-large-v3-turbo-q8_0.bin" }
 function Get-Model($m) {
-    # $null when the model is there, else why not (the app's status title)
-    if ($m.Done | Where-Object { Test-Path -LiteralPath ".cache\$_" }) { return }
+    # $null when the model is there, else why not (the app's status title). A single file of another size is fetched
+    # again, so a newly pinned build replaces the old one
+    $have = if ($m.Url) { (Get-Item -LiteralPath ".cache\$($m.Done)" -ErrorAction SilentlyContinue).Length -eq $m.Size } else { $m.Done | Where-Object { Test-Path -LiteralPath ".cache\$_" } }
+    if ($have) { return }
     $dir = ".cache\$($m.Into)"
-    $zip = "$dir\$(Split-Path $m.File -Leaf)"  # the engine's name for it
+    $zip = if ($m.Url) { "$dir\$(Split-Path $m.Done -Leaf).part" } else { "$dir\$(Split-Path $m.File -Leaf)" }  # else the engine's name for it
+    $urls = if ($m.Url) { $m.Url } else { $mirrors | ForEach-Object { "$_$($m.File)" } }
     $null = New-Item -ItemType Directory $dir -Force
     $size = { [long](Get-Item -LiteralPath $zip -ErrorAction SilentlyContinue).Length }
     if ((& $size) -gt $m.Size) { Remove-Item -LiteralPath $zip }
-    # room for the zip and what it unpacks to (MiLMMT's conversion comes after the zip is deleted, and is smaller)
+    # room for the zip and what it unpacks to (MiLMMT's conversion comes after the zip is deleted, and is smaller);
+    # a single file is only moved
     $drive = try { [IO.DriveInfo](Resolve-Path -LiteralPath $dir).ProviderPath } catch { $null }  # none for a network (UNC) path: no check
-    $need = 2 * $m.Size + 1GB - (& $size)
+    $need = $(if ($m.Url) { 1 } else { 2 }) * $m.Size + 1GB - (& $size)
     if ($drive -and $drive.AvailableFreeSpace -lt $need) {
         Write-Host ("Not enough disk space: the {0} needs about {1:0} GB free on {2}" -f $m.Label, [Math]::Ceiling($need / 1GB), $drive.Name)
         return "Not enough disk space"
     }
     Write-Host ("Downloading the {0} ({1}, only the first time)..." -f $m.Label, $(if ($m.Size -lt 1GB) { "{0:0} MB" -f ($m.Size / 1MB) } else { "{0:0.0} GB" -f ($m.Size / 1GB) }))
     Set-Content -LiteralPath ".captions-download" -Value "$($m.Label)`t$zip`t$($m.Size)"
-    foreach ($url in $mirrors) {
+    foreach ($url in $urls) {
         # retry here, not with curl's --retry: that throws away what the run downloaded, a re-run resumes it (-C -)
         for ($try = 1; $try -le 5 -and (& $size) -lt $m.Size; $try++) {
             $curl = Start-Process "$env:SystemRoot\System32\curl.exe" -NoNewWindow -PassThru `
-                -ArgumentList "-L --fail --connect-timeout 30 --speed-limit 1024 --speed-time 60 -C - -s -o `"$zip`" `"$url$($m.File)`""
+                -ArgumentList "-L --fail --connect-timeout 30 --speed-limit 1024 --speed-time 60 -C - -s -o `"$zip`" `"$url`""
             $null = $curl.Handle  # keep the handle so ExitCode is available later
             while (-not $curl.WaitForExit(1000)) { Save-Log }
             if ($curl.ExitCode -notin 18, 28, 56) { break }  # partial file, stalled, connection reset: again; else next mirror
@@ -192,7 +203,10 @@ function Get-Model($m) {
     Set-Content -LiteralPath ".captions-download" -Value $m.Label  # the app: checking and unpacking
     Save-Log
     $good = $ok = (& $size) -eq $m.Size -and (Get-FileHash -LiteralPath $zip).Hash -eq $m.Sha
-    if ($ok) {
+    if ($ok -and $m.Url) {
+        Move-Item -LiteralPath $zip -Destination ".cache\$($m.Done)" -Force
+        $ok = -not (Test-Path -LiteralPath $zip)  # moved; an old build held open (still running) stays, this one waits for the next Start
+    } elseif ($ok) {
         # unpacked beside, then moved in: an unpack cut short (Stop, the window closed, a full disk) leaves no model
         # file that counts as there, so the next Start unpacks again instead of running a broken model
         $tmp = "$dir\.unpack"
@@ -214,7 +228,12 @@ function Get-Model($m) {
 }
 $downloadFailed = $false
 $profileName = [IO.Path]::GetFileNameWithoutExtension($ProfilePath)
-foreach ($m in $vad, $(if ($profileName -eq "cpu") { $whisperSmall } else { $whisper }), $translator[$profileName]) {
+$speech = switch ($profileName) {
+    "cpu" { $whisperSmall }
+    "vulkan" { $whisperSmall, $runner, $whisperGgml }  # small: the engine's Whisper takes over if the GPU one fails
+    default { $whisper }
+}
+foreach ($m in @($vad) + $speech + $translator[$profileName]) {
     $why = Get-Model $m
     if ($why) { Save-Log; Set-Content -LiteralPath ".captions-failed" -Value $why; $downloadFailed = $true; break }
 }
@@ -240,9 +259,10 @@ if (Test-Path -LiteralPath $old) {
 }
 (Get-Item -LiteralPath $old -Force).Attributes = "Hidden"
 
-# CPU mode: Whisper on every physical core, up to 8 (its default is 4; on 8 cores lines came 0.8 s sooner, same words)
+# CPU mode: Whisper on every physical core, up to 8 (its default is 4; on 8 cores lines came 0.8 s sooner, same words);
+# AMD/Intel mode too, for when its Whisper falls back to the CPU
 $cpuThreads = 0
-if ($profileName -eq "cpu") {
+if ($profileName -in "cpu", "vulkan") {
     try { $cpuThreads = [Math]::Min(8, [int](Get-CimInstance Win32_Processor | Measure-Object NumberOfCores -Sum).Sum) } catch {}
 }
 

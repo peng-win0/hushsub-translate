@@ -1,14 +1,15 @@
-# Offline check: the app finds the right NVIDIA GPU, picks a mode for it (CPU without one), maps default browsers,
-# and picks the captions language from Windows'. Loads those functions from CaptionsApp.ps1 with nvidia-smi and the registry faked (nothing else runs).
-# Also captions.ps1's device lookup and how it points the profile at the audio.
+# Offline check: the app finds the right NVIDIA GPU, picks a mode for it (CPU without one, AMD/Intel when that mode is
+# on), maps default browsers, and picks the captions language from Windows'. Loads those functions from CaptionsApp.ps1
+# with nvidia-smi, the registry and Windows' adapter list faked (nothing else runs).
+# Also captions.ps1's device lookup, how it points the profile at the audio, and its downloads (local files only).
 # usage: powershell -File bench/test_compat.ps1
 $ast = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\CaptionsApp.ps1", [ref]$null, [ref]$null)
-foreach ($name in "Get-Gpu", "Gpu-Problem", "Pick-Mode", "Whisper-Precision", "Default-Browser", "Caption-Language") {
+foreach ($name in "Get-Gpu", "Other-Gpu", "Gpu-Problem", "Pick-Mode", "Check-Auto", "Whisper-Precision", "Default-Browser", "Caption-Language") {
     $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     Invoke-Expression $fn.Extent.Text
 }
 foreach ($s in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and
-                                     "$($n.Left)" -in '$languages', '$modes', '$autoPercent', '$headroomGB' }, $true)) {
+                                     "$($n.Left)" -in '$languages', '$modes', '$autoPercent', '$headroomGB', '$slowMs', '$amdIntel' }, $true)) {
     Set-Variable "$($s.Left)".TrimStart('$') (Invoke-Expression $s.Right.Extent.Text)
 }
 function Fail($what) { "FAIL: $what"; exit 1 }
@@ -39,6 +40,44 @@ foreach ($g in $null, @{ Name = "GTX 960"; Total = 4; Free = 4; Driver = 581; Ca
 }
 if (Gpu-Problem $gpu8) { Fail "problem for a good GPU" }
 "modes ok"
+
+# AMD/Intel mode, when its switch is on: the first AMD or Intel card in Windows' list, only with the Vulkan loader
+# there; never an NVIDIA card or a virtual adapter; nothing (not an error) when Windows can't list them
+$amdIntel = $true
+$nv = [pscustomobject]@{ Name = "NVIDIA GeForce RTX 4060 Laptop GPU"; PNPDeviceID = "PCI\VEN_10DE&DEV_28A0&SUBSYS_3B5617AA&REV_A1\4&1" }
+$amd = [pscustomobject]@{ Name = "AMD Radeon 780M Graphics"; PNPDeviceID = "PCI\VEN_1002&DEV_15BF&SUBSYS_3B5617AA&REV_C5\4&2" }
+$intel = [pscustomobject]@{ Name = "Intel(R) Arc(TM) Graphics"; PNPDeviceID = "PCI\VEN_8086&DEV_7D55&SUBSYS_0C401028&REV_08\3&3" }
+$remote = [pscustomobject]@{ Name = "Microsoft Remote Display Adapter"; PNPDeviceID = "SWD\REMOTEDISPLAYENUM\RDPIDDDRIVER" }
+foreach ($case in @(@(@($amd), $true, "AMD Radeon 780M Graphics"), @(@($nv, $intel), $true, "Intel(R) Arc(TM) Graphics"),
+                    @(@($intel, $amd), $true, "Intel(R) Arc(TM) Graphics"), @(@($nv, $remote), $true, $null),
+                    @(@($amd), $false, $null), @("throw", $true, $null))) {
+    $got = & { function Get-CimInstance { if ($case[0] -eq "throw") { throw "no WMI" } $case[0] }
+               function Test-Path { $case[1] }
+               try { Other-Gpu } catch { "threw" } }
+    if ($got -ne $case[2]) { Fail "AMD/Intel card from $($case[0].Name -join ', ') (Vulkan $($case[1])): $got" }
+}
+$amdIntel = $false
+if (& { function Get-CimInstance { $amd }; function Test-Path { $true }; Other-Gpu }) { Fail "AMD/Intel card with the switch off" }
+# then a card NVIDIA can't use sends captions to the AMD/Intel card, and the app says so
+$script:otherGpu = "AMD Radeon 780M Graphics"
+foreach ($g in $null, @{ Name = "GTX 960"; Total = 4; Free = 4; Driver = 581; Cap = 5.2 }, @{ Name = "GTX 1060"; Total = 6; Free = 6; Driver = 472; Cap = 6.1 }) {
+    if ((Gpu-Problem $g) -notmatch "run on the AMD Radeon 780M Graphics \(AMD/Intel mode\)") { Fail "problem for $($g.Name) beside an AMD card: $(Gpu-Problem $g)" }
+}
+foreach ($case in @(@("Auto", $null, "AMD/Intel"), @("Auto", $gpu8, "Balanced"), @("25", $gpu8, "CPU"))) {
+    $got = Pick-Mode $case[0] $case[1]
+    if ($got -ne $case[2]) { Fail "mode for $($case[0]) on $($case[1].Name) beside an AMD card: $got" }
+}
+$script:otherGpu = $null
+# Auto's step-down (a line slower than $slowMs) goes one mode down, and not from Lite, CPU or AMD/Intel: below them
+# there is no mode to go to, so it would restart the same mode again and again
+$script:budget = "Auto"
+foreach ($case in @(@("Fast", "Lite"), @("Lite", $null), @("CPU", $null), @("AMD/Intel", $null))) {
+    $script:running = $case[0]; $script:restart = $false; $script:ceiling = $null; $script:full = 0
+    & { function Get-Gpu { $null }; function Get-Content { "5000" }; function Stop-Captions {}; Check-Auto }
+    if ($script:restart -ne [bool]$case[1] -or $script:ceiling -ne $case[1]) { Fail "Auto step-down from $($case[0]): $script:restart $script:ceiling" }
+}
+$script:ceiling = $null
+"AMD/Intel mode ok"
 
 # Whisper's precision: float16 math only where CTranslate2 runs it (7.0+); int8 on the processor, a GTX 10 and a
 # driver too old to report the compute capability (CTranslate2 would refuse float16 there, not fall back)
@@ -113,6 +152,83 @@ foreach ($case in @($null, $false), @("missing", $false), @("HKLM:*microphone", 
     if ((Mic-Blocked) -ne $case[1]) { Fail "microphone blocked by $($case[0]): $(Mic-Blocked)" }
 }
 "microphone switches ok"
+
+# captions.ps1's download list for each mode's profile: every entry pinned (size and SHA-256), none missing; AMD/Intel
+# mode also gets Whisper small, which the engine runs if the GPU program fails, and the CPU cores for it
+foreach ($s in $cap.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and
+                                                         "$($_.Left)" -match '^\$(mirrors|vad|whisper\w*|translator(\.\w+)?|runner)$' }) {
+    Invoke-Expression $s.Extent.Text
+}
+$speechSwitch = $cap.EndBlock.Statements | Where-Object { "$($_.Left)" -eq '$speech' }
+$list = ($cap.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.ForEachStatementAst] -and "$($_.Variable)" -eq '$m' }).Condition
+$threads = $cap.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.IfStatementAst] -and "$($_.Clauses[0].Item1)" -like '*$profileName -in*' }
+foreach ($p in Get-ChildItem -LiteralPath "$PSScriptRoot\..\app\Profiles" -Filter *.yaml) {
+    $profileName = $p.BaseName
+    $speech = Invoke-Expression $speechSwitch.Right.Extent.Text
+    $get = @(Invoke-Expression $list.Extent.Text)
+    foreach ($m in $get) {
+        if (-not $m -or -not $m.Label -or $m.Size -le 0 -or $m.Sha -notmatch '^[0-9A-F]{64}$' -or -not ($m.File -or $m.Url) -or -not $m.Done) { Fail "$($p.Name) downloads: $($m | Out-String)" }
+    }
+    $want = switch ($profileName) {
+        "accurate" { "voice detector", "speech recognition", "translator (MiLMMT-4B)" }
+        "balanced" { "voice detector", "speech recognition", "translator (MiLMMT-1B)" }
+        "cpu" { "voice detector", "speech recognition (small)", "translator (NLLB-600M)" }
+        "vulkan" { "voice detector", "speech recognition (small)", "GPU speech recognition program", "speech recognition (GPU)", "translator (NLLB-600M)" }
+        default { "voice detector", "speech recognition", "translator (NLLB-600M)" }
+    }
+    if (($get.Label -join "|") -cne ($want -join "|")) { Fail "$($p.Name) downloads: $($get.Label -join ', ')" }
+    $cpuThreads = 0
+    $cpuThreads = & { function Get-CimInstance { [pscustomobject]@{ NumberOfCores = 6 } }; Invoke-Expression $threads.Extent.Text; $cpuThreads }
+    if ($cpuThreads -ne $(if ($profileName -in "cpu", "vulkan") { 6 } else { 0 })) { Fail "$($p.Name) Whisper CPU threads: $cpuThreads" }
+}
+"download lists ok"
+
+# captions.ps1's downloads, from local files: a pinned single file is put in place only once its size and SHA-256
+# match (a wrong one is removed, a cut-off one kept to resume, one that could not be moved kept, an old one of another
+# size replaced unless held open); a mirror's zip comes from the next mirror when one lacks it, and is unpacked
+$fn = $cap.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Get-Model" }, $true)
+Invoke-Expression $fn.Extent.Text
+function Save-Log {}
+function Write-Host {}
+$work = Join-Path ([IO.Path]::GetTempPath()) "test_compat_download"
+Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+$null = New-Item -ItemType Directory "$work\app", "$work\src\z", "$work\pack\inner"
+[IO.File]::WriteAllBytes("$work\src\a.bin", [byte[]](0..255 + 0..255))
+[IO.File]::WriteAllBytes("$work\pack\inner\model.bin", [byte[]](255..0))
+& "$env:SystemRoot\System32\tar.exe" -a -cf "$work\src\z\model.zip" -C "$work\pack" inner
+$url = ([Uri]"$work\src\a.bin").AbsoluteUri
+$sha = (Get-FileHash -LiteralPath "$work\src\a.bin").Hash
+$mirrors = ([Uri]"$work\missing\").AbsoluteUri, ([Uri]"$work\src\").AbsoluteUri  # local only, whatever path a change takes
+Push-Location -LiteralPath "$work\app"
+foreach ($case in @(@("good", 512, $sha, $null, "good\a.bin", $false), @("wrong", 512, ("0" * 64), "Download failed", $null, $false),
+                    @("cut", 600, $sha, "Download failed", $null, $true), @("stuck", 512, $sha, "Download failed", $null, $true),
+                    @("old", 512, $sha, $null, "old\a.bin", $false))) {
+    $done = if ($case[0] -eq "stuck") { "stuck\gone\a.bin" } else { "$($case[0])\a.bin" }  # a folder that isn't there: the move fails
+    if ($case[0] -eq "old") { $null = New-Item -ItemType Directory .cache\old -Force; [IO.File]::WriteAllBytes("$work\app\.cache\old\a.bin", [byte[]](1..100)) }  # an old build
+    $got = Get-Model @{ Label = "test file"; Url = $url; Size = $case[1]; Into = $case[0]; Sha = $case[2]; Done = $done } 2>$null
+    $part = ".cache\$($case[0])\a.bin.part"
+    if ($got -ne $case[3] -or (Test-Path -LiteralPath ".cache\$done") -ne [bool]$case[4] -or (Test-Path -LiteralPath $part) -ne $case[5] -or (Test-Path -LiteralPath ".captions-download")) {
+        Fail "download $($case[0]): $got, $(Get-ChildItem -LiteralPath .cache -Recurse -Name)"
+    }
+    if ($case[4] -and (Get-FileHash -LiteralPath ".cache\$done").Hash -ne $sha) { Fail "download $($case[0]): wrong file" }
+}
+# an old build held open (its program still running) can't be replaced: the new one is kept for the next Start
+$null = New-Item -ItemType Directory .cache\held -Force
+[IO.File]::WriteAllBytes("$work\app\.cache\held\a.bin", [byte[]](1..100))
+$lock = [IO.File]::Open("$work\app\.cache\held\a.bin", "Open", "Read", "None")
+$got = Get-Model @{ Label = "test file"; Url = $url; Size = 512; Into = "held"; Sha = $sha; Done = "held\a.bin" } 2>$null
+$lock.Close()
+if ($got -ne "Download failed" -or -not (Test-Path -LiteralPath ".cache\held\a.bin.part")) {
+    Fail "download over a held old build: $got, $(Get-ChildItem -LiteralPath .cache -Recurse -Name)"
+}
+$zip = Get-Item -LiteralPath "$work\src\z\model.zip"
+$got = Get-Model @{ Label = "test zip"; File = "z/model.zip"; Size = $zip.Length; Into = "zip"; Sha = (Get-FileHash -LiteralPath $zip.FullName).Hash; Done = "zip\inner\model.bin" } 2>$null
+if ($got -or -not (Test-Path -LiteralPath ".cache\zip\inner\model.bin") -or (Test-Path -LiteralPath ".cache\zip\model.zip")) {
+    Fail "download from the second mirror: $got, $(Get-ChildItem -LiteralPath .cache -Recurse -Name)"
+}
+Pop-Location
+Remove-Item -LiteralPath $work -Recurse -Force
+"downloads ok"
 
 # The README's privacy promise, in every mode's profile: the engine's websocket and OSC servers off (no open network
 # port: checked live with netstat, the engine has no socket), and nothing saved (no transcript file, no audio). Each
