@@ -1,0 +1,116 @@
+# Builds hushwhisper.exe (runner/): Whisper on whisper.cpp with Vulkan, for AMD and Intel graphics. The plugin uses it
+# only when its setting whisper_vulkan is on (off by default).
+# A pull request that changes runner/ or this file builds it and stops there.
+# A pushed runner-vN tag also signs a build record (an attestation) for the file and puts it, with SHA256SUMS, in a
+# new draft prerelease for that tag. A prerelease is never the "latest" release, which the app's update check reads.
+# The workflow never replaces a released file, so a SHA-256 pinned to it stays valid: a tag that already has a
+# release fails, and so does a failed check for one.
+name: GPU Whisper runner
+on:
+  push:
+    tags: ['runner-v*']
+  pull_request:
+    paths: ['runner/**', '.github/workflows/runner.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      VULKAN_VERSION: 1.4.357.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: 96ec4d9823e9d0211944172da35f9f29134af990  # v1.9.6
+          path: runner/whisper.cpp
+          persist-credentials: false
+      - name: Vulkan SDK (its installer must be signed by LunarG)
+        run: |
+          $f = "$env:RUNNER_TEMP\vk.exe"
+          curl.exe -fsSL --retry 3 -o $f "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          $sig = Get-AuthenticodeSignature $f
+          "$($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'LunarG') { throw 'SDK installer not signed by LunarG' }
+          & $f --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\bin"
+      - name: Build hushwhisper (one file, static C runtime, no OpenMP)
+        # OpenMP is on by default in ggml; with MSVC it needs VCOMP140.DLL from the Visual C++ runtime. Off, ggml
+        # uses its own threads.
+        run: |
+          cmake -S runner -B build -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+          cmake --build build --config Release -j 4 --target hushwhisper
+      - name: Needs only Windows and the GPU driver's Vulkan
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          $deps = & $dumpbin.FullName /nologo /dependents build/bin/Release/hushwhisper.exe | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+          $deps
+          # -contains ignores case. Any other import fails, until it is checked and added here.
+          $allowed = 'vulkan-1.dll', 'KERNEL32.dll', 'ADVAPI32.dll'
+          if ($deps -notcontains 'vulkan-1.dll') { throw 'vulkan-1.dll missing from the imports' }
+          $bad = $deps | Where-Object { $allowed -notcontains $_ }
+          if ($bad) { throw "imports beyond vulkan-1.dll, KERNEL32.dll and ADVAPI32.dll: $bad" }
+      - name: SHA256SUMS
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item build/bin/Release/hushwhisper.exe dist/
+          $h = (Get-FileHash dist/hushwhisper.exe -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS", "$h  hushwhisper.exe`n")
+          Get-Content dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: runner-files
+          path: dist/
+          if-no-files-found: error
+  sign:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write  # signs the attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: runner-files
+          path: dist
+      - run: cd dist && sha256sum -c SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: dist/hushwhisper.exe
+      - name: Check the attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh attestation verify dist/hushwhisper.exe --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF"
+  upload:
+    needs: sign
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: runner-files
+          path: dist
+      - name: A new draft prerelease, never "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if out=$(gh release view "$TAG" 2>&1); then
+            echo "::error::A release for $TAG already exists; push a new runner-vN tag"; exit 1
+          elif [ "$out" != "release not found" ]; then
+            echo "::error::Could not check for a release of $TAG: $out"; exit 1
+          fi
+          gh release create "$TAG" dist/* --draft --prerelease --latest=false --verify-tag --title "GPU Whisper runner ${TAG#runner-}" --notes "hushwhisper.exe runs Whisper on AMD and Intel graphics (Vulkan) for the plugin's setting whisper_vulkan. Built from this tag's runner/ and whisper.cpp v1.9.6; it needs the graphics driver's vulkan-1.dll. Check it with SHA256SUMS or: gh attestation verify hushwhisper.exe --repo $GH_REPO --source-ref refs/tags/$TAG"
