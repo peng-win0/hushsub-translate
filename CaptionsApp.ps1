@@ -53,6 +53,10 @@ if (-not $first) {
     return
 }
 
+# AMD/Intel mode: Whisper large-v3-turbo on an AMD or Intel graphics card through Vulkan (whisper.cpp; captions.ps1
+# downloads it), picked when there is no usable NVIDIA card. Off until that program is a published release file and a
+# graphics card too slow for it hands Whisper back to the processor by itself.
+$amdIntel = $false
 # Best first. GB = peak GPU memory measured with bench/bench.sh (RTX 4060 Laptop; times are English on screen).
 # CPU: no NVIDIA card (AMD, Intel, none), or no room on it. Whisper large-v3-turbo can't keep up with live audio on a
 # processor, Whisper small can (Ryzen 7 7840HS: English ~1.2 s, recognition errors 36% instead of 25%).
@@ -62,15 +66,18 @@ $modes = [ordered]@{
     Fast     = @{ Profile = "fast";     GB = 3.2; Text = "~1 s, a second model for Japanese-English (NLLB: non-commercial use only)" }
     Lite     = @{ Profile = "lite";     GB = 2.7; Text = "~0.6 s, basic translation (NLLB: non-commercial use only)" }
     CPU      = @{ Profile = "cpu";      GB = 0;   Text = "~1.2 s, misses more words (NLLB: non-commercial use only)" }
+    # last, so Pick-Mode's memory loop stops at CPU first: only picked without a usable NVIDIA card
+    "AMD/Intel" = @{ Profile = "vulkan"; GB = 0; Text = "Whisper large-v3-turbo on the graphics card (NLLB: non-commercial use only)" }
 }
 # Downloaded models (paths in .cache, wildcards include a model's partial download zip), and the file that marks each complete
 $models = [ordered]@{
-    "Speech recognition (Whisper)" = @{ Use = "graphics card modes"; Paths = "whisper\large-v3-turbo-ct2-fp16*"; Done = "whisper\large-v3-turbo-ct2-fp16\model.bin" }
-    "Speech recognition, small"    = @{ Use = "CPU"; Paths = "whisper\small-ct2-fp16*"; Done = "whisper\small-ct2-fp16\model.bin" }
+    "Speech recognition (Whisper)" = @{ Use = "NVIDIA modes"; Paths = "whisper\large-v3-turbo-ct2-fp16*"; Done = "whisper\large-v3-turbo-ct2-fp16\model.bin" }
+    "Speech recognition (AMD/Intel)" = @{ Use = "AMD/Intel"; Paths = "hushwhisper"; Done = "hushwhisper\ggml-large-v3-turbo-q8_0.bin" }
+    "Speech recognition, small"    = @{ Use = "CPU$(if ($amdIntel) { ' and AMD/Intel' })"; Paths = "whisper\small-ct2-fp16*"; Done = "whisper\small-ct2-fp16\model.bin" }
     "Language detection"           = @{ Use = "nothing (safe to remove)"; Paths = "lid"; Done = "lid\lid218e.bin" }
     "MiLMMT-4B translation"        = @{ Use = "Accurate"; Paths = "milmmt\MiLMMT-46-4B-v1.0*", "milmmt_ct2\MiLMMT-46-4B-v1.0*"; Done = "milmmt_ct2\MiLMMT-46-4B-v1.0\model.bin" }
     "MiLMMT-1B translation"        = @{ Use = "Balanced"; Paths = "milmmt\MiLMMT-46-1B-v1.0*", "milmmt_ct2\MiLMMT-46-1B-v1.0*"; Done = "milmmt_ct2\MiLMMT-46-1B-v1.0\model.bin" }
-    "NLLB-600M translation"        = @{ Use = "Fast, Lite and CPU"; Paths = "nllb200_ct2"; Done = "nllb200_ct2\small\model.bin" }
+    "NLLB-600M translation"        = @{ Use = $(if ($amdIntel) { "Fast, Lite, CPU and AMD/Intel" } else { "Fast, Lite and CPU" }); Paths = "nllb200_ct2"; Done = "nllb200_ct2\small\model.bin" }
     "LFM2-350M translation"        = @{ Use = "Fast"; Paths = "lfm2_enjp"; Done = "lfm2_enjp\LFM2-350M-ENJP-MT\model.safetensors" }
 }
 $budgets = "Auto", "25", "50", "75", "100"
@@ -182,13 +189,24 @@ function Get-Gpu {
     $null
 }
 
+function Other-Gpu {
+    # With AMD/Intel mode on: the first AMD or Intel graphics card (PCI vendor 1002 = AMD, 8086 = Intel), if Windows
+    # has the Vulkan loader its driver installs (System32\vulkan-1.dll: without it the GPU program can't start). Else $null.
+    if (-not $amdIntel -or -not (Test-Path -LiteralPath "$env:SystemRoot\System32\vulkan-1.dll")) { return }
+    try {
+        Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { "$($_.PNPDeviceID)" -match '^PCI\\VEN_(1002|8086)&' } |
+            Select-Object -First 1 -ExpandProperty Name
+    } catch {}
+}
+
 function Gpu-Problem($gpu) {
-    # Why captions can't use the graphics card (they then run on the processor), or $null. The engine needs CUDA 12
-    # (driver 528+); its CTranslate2 needs int8 support (compute capability 6.1+ = GTX 10 series or newer). AMD and
-    # Intel GPUs have no CUDA.
-    if (-not $gpu) { return "No NVIDIA graphics card: captions run on the processor (CPU mode)." }
-    if ($gpu.Driver -lt 528) { return "Your NVIDIA driver ($($gpu.Driver)) is too old, so captions run on the processor. Update it from nvidia.com/drivers, then reopen this app." }
-    if ($gpu.Cap -and $gpu.Cap -lt 6.1) { return "$($gpu.Name) is too old for captions (GTX 10 series or newer): they run on the processor." }
+    # Why captions can't use the NVIDIA card (they then run on the AMD or Intel one in $otherGpu, else on the
+    # processor), or $null. The engine needs CUDA 12 (driver 528+); its CTranslate2 needs int8 support (compute
+    # capability 6.1+ = GTX 10 series or newer). AMD and Intel GPUs have no CUDA.
+    $where = if ($script:otherGpu) { "the $script:otherGpu (AMD/Intel mode)" } else { "the processor (CPU mode)" }
+    if (-not $gpu) { return "No NVIDIA graphics card: captions run on $where." }
+    if ($gpu.Driver -lt 528) { return "Your NVIDIA driver ($($gpu.Driver)) is too old, so captions run on $where. Update it from nvidia.com/drivers, then reopen this app." }
+    if ($gpu.Cap -and $gpu.Cap -lt 6.1) { return "$($gpu.Name) is too old for captions (GTX 10 series or newer): they run on $where." }
     $null
 }
 
@@ -201,8 +219,8 @@ function Whisper-Precision($m, $gpu) {
 
 function Pick-Mode($b, $gpu, $extraFreeGB = 0) {
     # The best mode whose peak fits both the budget and the memory free now (+ what our running engine holds); CPU
-    # when none does or there is no usable GPU ($null).
-    if (-not $gpu) { return "CPU" }
+    # when none does. Without a usable NVIDIA card ($null): AMD/Intel when there is one ($otherGpu), else CPU.
+    if (-not $gpu) { return $(if ($script:otherGpu) { "AMD/Intel" } else { "CPU" }) }
     # Auto = just over half the GPU, but never less than Lite needs (small GPUs still get captions if they fit)
     $budgetGB = if ($b -eq "Auto") { [Math]::Max([double]$gpu.Total * $autoPercent / 100, [double]$modes["Lite"].GB) } else { $gpu.Total * [double]$b / 100 }
     $limit = [Math]::Min([double]$budgetGB, $gpu.Free + $extraFreeGB - $headroomGB)
@@ -211,7 +229,7 @@ function Pick-Mode($b, $gpu, $extraFreeGB = 0) {
         if ($m -eq $script:ceiling) { $allowed = $true }
         if ($allowed -and $modes[$m].GB -le $limit -and -not ($b -eq "Auto" -and $m -eq "Accurate")) { return $m }
     }
-    "CPU"  # not even Lite fits
+    "CPU"  # not even Lite fits (an AMD/Intel card beside a usable NVIDIA one isn't tried)
 }
 
 function Save-Settings {
@@ -236,9 +254,9 @@ function Start-Captions($m, $gpu) {
     Save-Settings
     # the languages, and the engine's drafts (realtime). On the GPU they always run: a finished line that matches the
     # last draft reuses its translation (bench: English ~0.45 s sooner), and the Live line switch only shows or hides
-    # them (the plugin reads it from app-settings.json). CPU: drafts only with the switch on (they share the cores with
-    # the finished line; without them, the plugin starts it early). The engine isn't running here, so the profile is
-    # safe to edit
+    # them (the plugin reads it from app-settings.json). CPU and AMD/Intel: drafts only with the switch on (they share
+    # the cores or the small GPU with the finished line; without them, the plugin starts it early). The engine isn't
+    # running here, so the profile is safe to edit
     $to = $languages[(Caption-Language)]
     # spoken Auto: Whisper detects each line's language and the plugin translates from it; src_lang only has to
     # differ from the captions' language, so the plugin loads its translator
@@ -247,7 +265,7 @@ function Start-Captions($m, $gpu) {
     $script:startKey = Start-Key $script:app
     $yamlPath = "$PSScriptRoot\app\Profiles\$($modes[$m].Profile).yaml"
     # the language code quoted: YAML reads a bare no (Norwegian) as false
-    $yaml = (Get-Content -LiteralPath $yamlPath -Encoding UTF8) -replace '^realtime: .*', "realtime: $("$([bool]$live.IsChecked -or $m -ne 'CPU')".ToLower())" `
+    $yaml = (Get-Content -LiteralPath $yamlPath -Encoding UTF8) -replace '^realtime: .*', "realtime: $("$([bool]$live.IsChecked -or $m -notin 'CPU', 'AMD/Intel')".ToLower())" `
         -replace '^current_language: .*', "current_language: '$($from[0])'" -replace '^src_lang: .*', "src_lang: $($from[1])" -replace '^trg_lang: .*', "trg_lang: $($to[1])" `
         -replace '^((realtime_)?whisper_precision): .*', "`$1: $(Whisper-Precision $m $gpu)"
     [IO.File]::WriteAllLines($yamlPath, [string[]]$yaml)  # UTF-8 without BOM
@@ -284,7 +302,8 @@ function Stop-Captions {
 
 function Check-Auto {
     # Auto: step down one mode if the GPU memory stays full (another app started) or this GPU translates too slowly.
-    if ($script:budget -ne "Auto" -or $script:restart -or -not $script:running -or $script:running -in "Lite", "CPU") { return }
+    # Not below Lite: CPU and AMD/Intel are what Pick-Mode gives without room or without NVIDIA.
+    if ($script:budget -ne "Auto" -or $script:restart -or -not $script:running -or $script:running -in "Lite", "CPU", "AMD/Intel") { return }
     $gpu = Get-Gpu
     $script:full = if ($gpu -and $gpu.Free -lt 0.25) { $script:full + 1 } else { 0 }
     $ms = 0
@@ -1023,6 +1042,7 @@ foreach ($box in $win.FindName("Words"), $logBox) {
 
 # GPU use (and the graphics card)
 $gpu = Get-Gpu
+$otherGpu = if (Gpu-Problem $gpu) { Other-Gpu }  # the AMD or Intel card, read once
 $problem = Gpu-Problem $gpu
 $gpuText.Text = if ($problem) { $problem } else { "{0}, {1:0.#} GB, {2:0.#} GB free" -f $gpu.Name, $gpu.Total, $gpu.Free }
 if ($problem) { $gpuText.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, "T_Busy"); $gpu = $null }
@@ -1463,7 +1483,8 @@ Fill-Table $win.FindName("LicenseRows") @(
     , @("The app, Whispering Tiger", "Everything", "MIT")
     , @("Whisper large-v3-turbo, small", "All modes", "MIT")
     , @("MiLMMT-46", "Balanced, Accurate", "Gemma Terms of Use")
-    , @("NLLB-200 600M", "Fast, Lite, CPU", "CC-BY-NC 4.0: non-commercial use only")
+    , @("NLLB-200 600M", "Fast, Lite, CPU$(if ($amdIntel) { ', AMD/Intel' })", "CC-BY-NC 4.0: non-commercial use only")
+    if ($amdIntel) { , @("whisper.cpp (hushwhisper.exe)", "AMD/Intel", "MIT") }
     , @("LFM2-350M", "Fast", "LFM Open License 1.0: commercial use for organizations under `$10M yearly revenue")
     , @("Silero VAD (voice detector)", "All modes", "MIT")
     , @("ffmpeg (from the engine)", "All modes", "GPLv3: obligations apply only when redistributing")
@@ -1484,7 +1505,7 @@ function Show-About {
     Add-Point $p $ok On "The log hides what was said. Its Copy hides your folder and user name."
     $m = Current-Mode; $note = $win.FindName("ModeLicense")
     $note.Visibility = if ($m) { "Visible" } else { "Collapsed" }
-    if ($m -in "Fast", "Lite", "CPU") {
+    if ($m -in "Fast", "Lite", "CPU", "AMD/Intel") {
         $note.Text = "$m mode uses NLLB-200: non-commercial use only. For work, " +
                      $(if ($gpu) { "pick a GPU use that gives Balanced or Accurate." } else { "use a PC with an NVIDIA graphics card (Balanced or Accurate)." })
         $note.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, "T_Busy")

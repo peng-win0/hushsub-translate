@@ -14,7 +14,8 @@ each push to `main`, on Python 3.11 like the engine. Run them from the repositor
   quotes a caption), `test_runner.py` (Whisper on an AMD or Intel graphics card, against a fake `hushwhisper.exe`:
   the engine's own Whisper takes over when it doesn't start, fails or hangs, and its log goes nowhere).
 - The app: `test_app.ps1` (the window builds, Help draws the README), `test_a11y.ps1` (a screen reader hears each new status once),
-  `test_compat.ps1` (graphics card, mode, browser and language picks), `test_exe.ps1` (`Hushsub Translate.exe`),
+  `test_compat.ps1` (graphics card, mode, browser and language picks, and each mode's model downloads, from local
+  files), `test_exe.ps1` (`Hushsub Translate.exe`),
   `test_log_privacy.ps1` (the log hides what was said, and **Copy** in **Show log** hides the folder and user name),
   `test_update.ps1` (updates), `test_zip.ps1` (installing from the ZIP).
 - The bench: `test_judge.py` (`mt/judge.py` against a fake Claude API: what each request sends, each score lands on
