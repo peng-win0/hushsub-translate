@@ -46,6 +46,12 @@ def install():
     early = re.search(r"EARLY(\d\d)", run)
     if early:
         cls.init.__globals__["EARLY_FINAL_AFTER"] = float(f"0.{early[1]}")  # the engine doesn't list plugins in sys.modules
+    rctx = re.search(r"RCTX(\d{1,4})", run)  # RCTXnnnn: GPU Whisper's encoder window (RCTX0: the whole 30 s)
+    if rctx:
+        cls.init.__globals__["RUNNER_AUDIO_CTX"] = int(rctx[1])
+    if os.environ.get("BENCH_RUNNER_EXE"):  # GPU Whisper from a test build of hushwhisper.exe
+        cls.init.__globals__["RUNNER_EXE"] = os.environ["BENCH_RUNNER_EXE"]
+    print(f"bench: runner {cls.init.__globals__['RUNNER_EXE']}, window {cls.init.__globals__['RUNNER_AUDIO_CTX']}")
     tp = re.search(r"TPAUSE(\d\d)", run)
     TEXT_PAUSE["low"] = float(f"0.{tp[1]}") if tp else 0.0
     if "NODRTR" in run:  # drafts are not translated (no English live line): does translating them delay finals?

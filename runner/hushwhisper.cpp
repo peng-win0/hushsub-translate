@@ -3,8 +3,9 @@
 // written.
 // Loads the model once, prints READY, then answers one request at a time:
 //   request: a line "<samples> <language or auto> <temperature step, 0 = no fallback> <log-prob threshold>
-//            <no-speech threshold> <beam size> <max tokens per segment, 0 = no cap>", then <samples> float32
-//            (little-endian, mono, 16 kHz).
+//            <no-speech threshold> <beam size> <max tokens per segment, 0 = no cap> [<encoder window>]", then
+//            <samples> float32 (little-endian, mono, 16 kHz). The window is in 20 ms steps, 0 (or left out) = the
+//            model's whole 30 s; a shorter one is faster, for lines that fit in it.
 //   reply:   one line "OK <ms> <language> <segments>", then per segment " <t0> <t1> <no-speech prob> <text as hex>"
 //            (times in 10 ms steps; <language> is "-" when none was found, an empty text is "-"), or
 //            "ERR <reason>". After a bad request line it exits, as the audio after it can't be skipped safely.
@@ -63,9 +64,10 @@ int main(int argc, char ** argv) {
         long n = -1;
         char lang[16] = "";
         float inc = 0, lp = 0, nsp = 0;
-        int beam = 0, max_tok = 0;
-        if (sscanf(line, "%ld %15s %f %f %f %d %d", &n, lang, &inc, &lp, &nsp, &beam, &max_tok) != 7 ||
-            n < 0 || n > 16000L * 120 || beam < 1 || beam > 8 || max_tok < 0 || inc < 0 || inc > 1) {
+        int beam = 0, max_tok = 0, actx = 0;
+        const int k = sscanf(line, "%ld %15s %f %f %f %d %d %d", &n, lang, &inc, &lp, &nsp, &beam, &max_tok, &actx);
+        if ((k != 7 && k != 8) || n < 0 || n > 16000L * 120 || beam < 1 || beam > 8 || max_tok < 0 || inc < 0 ||
+            inc > 1 || actx < 0 || actx > whisper_model_n_audio_ctx(ctx)) {
             fprintf(out, "ERR bad request\n");
             fflush(out);
             break;
@@ -95,6 +97,7 @@ int main(int argc, char ** argv) {
         p.greedy.best_of = 1;
         p.beam_search.beam_size = beam;
         p.max_tokens = max_tok;
+        p.audio_ctx = actx;
         p.language = lang;
         if (whisper_full(ctx, p, pcm.data(), (int) n) != 0) { fprintf(out, "ERR whisper_full\n"); fflush(out); continue; }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

@@ -741,6 +741,9 @@ RUNNER_MODEL = os.path.join(RUNNER_DIR, "ggml-large-v3-turbo-q8_0.bin")
 RUNNER_START = 120  # s to load the model
 RUNNER_WAIT = 60  # s for one line, temperature fallback included (bench on a Radeon 780M: at most 9.4 s)
 RUNNER_MAX_TOKENS = 0  # per segment; 0 = no cap
+# Encoder window in 20 ms steps for lines that fit in it with 1.5 s to spare; longer lines get the whole 30 s (0).
+# Offline on a Radeon 780M, 1024 (20.5 s) took about 300 ms less per line than 30 s, at 14.8% CER against 11.8%.
+RUNNER_AUDIO_CTX = 1024
 
 
 class WhisperRunner:
@@ -796,8 +799,9 @@ class WhisperRunner:
         a = np.ascontiguousarray(audio, dtype="<f4")
         t = kw["temperature"]
         inc = t[1] - t[0] if isinstance(t, (list, tuple)) and len(t) > 1 else 0  # the engine's steps are even
+        ctx = RUNNER_AUDIO_CTX if a.size + 24000 <= RUNNER_AUDIO_CTX * 320 else 0  # 320 samples a step
         self.p.stdin.write(f"{a.size} {kw.get('language') or 'auto'} {inc:g} {float(kw['log_prob_threshold']):g} "
-                           f"{float(kw['no_speech_threshold']):g} {kw['beam_size']} {RUNNER_MAX_TOKENS}\n"
+                           f"{float(kw['no_speech_threshold']):g} {kw['beam_size']} {RUNNER_MAX_TOKENS} {ctx}\n"
                            .encode() + a.tobytes())
         self.p.stdin.flush()
         f = (self._line(RUNNER_WAIT) or b"").split(b" ")
