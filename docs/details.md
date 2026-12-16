@@ -240,6 +240,8 @@ instead of waiting for the engine's full pause. The engine uses that result if n
   ZIP and its `SHA256SUMS` to the release), the runner workflow (below) and Dependabot
   (which keeps the workflows' pinned actions current).
 - `runner/` is the source of `hushwhisper.exe`, a small program that runs Whisper on AMD and Intel graphics cards
-  (whisper.cpp with Vulkan) beside the engine. `.github/workflows/runner.yml` builds it; see the runbook's
-  [GPU Whisper runner](runbook.md#the-gpu-whisper-runner). The app's AMD/Intel mode will download it, pinned to one
-  build by its SHA-256; that mode is still off (`$amdIntel` in `CaptionsApp.ps1`).
+  (whisper.cpp with Vulkan) beside the engine, and `runner/llama/` the source of `hushllama.exe`, which runs the
+  Japanese<->English translator there (llama.cpp with Vulkan). `.github/workflows/runner.yml` builds both; see the
+  runbook's [GPU runners](runbook.md#the-gpu-runners). The app's AMD/Intel mode will download them, each pinned to one
+  build by its SHA-256; that mode is still off (`$amdIntel` in `CaptionsApp.ps1`), and the translator is not yet in
+  any profile.

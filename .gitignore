@@ -16,6 +16,7 @@
 !/.github/
 !/runner/
 /runner/whisper.cpp/
+/runner/llama/llama.cpp/
 /Plugins/zz_*
 __pycache__/
 /bench/clips/

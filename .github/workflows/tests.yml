@@ -40,6 +40,7 @@ jobs:
       - run: python bench/test_translator.py
       - run: python bench/test_overlay.py
       - run: python bench/test_runner.py
+      - run: python bench/test_llama.py
       - name: python bench/test_judge.py (a fake API; no key, no network)
         run: |
           python -m pip install --disable-pip-version-check anthropic==2.12.0

@@ -752,24 +752,27 @@ RUNNER_AUDIO_CTX = 1024
 # fallback on music or noise, up to 10.6 s) don't count against it.
 RUNNER_SLOW_MS = 1500
 RUNNER_SLOW_LINES, RUNNER_SLOW_OF = 6, 8
+# The translator (plugin_translation_fast_model lfm2_vulkan): Japanese<->English lines go to LFM2-350M-ENJP-MT in
+# hushllama.exe, llama.cpp v1.1.1 with Vulkan, beside the engine on its own stdin and stdout as hushwhisper.exe. Other
+# language pairs go to NLLB on the CPU, and so does every line once it fails to start, stops answering or answers wrong.
+LLAMA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".cache", "hushllama")
+LLAMA_EXE = os.path.join(LLAMA_DIR, "hushllama.exe")
+LLAMA_MODEL = os.path.join(LLAMA_DIR, "LFM2-350M-ENJP-MT-F16.gguf")
+LLAMA_WAIT = 20  # s for one line (llama.cpp on a Radeon 780M: median 0.2 s, p90 0.7 s)
 
 
-class WhisperRunner:
-    """hushwhisper.exe in place of faster-whisper's WhisperModel: the same transcribe() call, (segments, info) back.
-    One line at a time (the engine's final pass and the early one can overlap). When it fails to answer it is stopped,
-    and fallback() (it loads the engine's Whisper) takes that line and every later one. When it is too slow
-    (RUNNER_SLOW_MS) it answers that line and is stopped, and fallback() takes the later ones."""
+class Runner:
+    """A program beside the engine that loads its model once, prints READY, then answers each request line with one
+    line on its own stdin and stdout."""
 
-    def __init__(self, fallback):
+    def __init__(self, cmd, wait):
         import subprocess
-        self.fallback, self.backup, self.lock, self.lines = fallback, None, threading.Lock(), queue.Queue()
-        self.ms = deque(maxlen=RUNNER_SLOW_OF)  # the runner's own time for each of the last lines
+        self.lines = queue.Queue()
         # stderr has only the libraries' logs; it goes nowhere, like the captions. It shares the engine's console (hidden),
         # so closing that console ends it with the engine.
-        self.p = subprocess.Popen([RUNNER_EXE, RUNNER_MODEL], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL)
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         threading.Thread(target=self._read, daemon=True).start()
-        if self._line(RUNNER_START) != b"READY":
+        if self._line(wait) != b"READY":
             self.stop()
             raise RuntimeError("no READY")
 
@@ -788,6 +791,18 @@ class WhisperRunner:
         with contextlib.suppress(OSError):
             self.p.kill()
         self.p = None
+
+
+class WhisperRunner(Runner):
+    """hushwhisper.exe in place of faster-whisper's WhisperModel: the same transcribe() call, (segments, info) back.
+    One line at a time (the engine's final pass and the early one can overlap). When it fails to answer it is stopped,
+    and fallback() (it loads the engine's Whisper) takes that line and every later one. When it is too slow
+    (RUNNER_SLOW_MS) it answers that line and is stopped, and fallback() takes the later ones."""
+
+    def __init__(self, fallback):
+        self.fallback, self.backup, self.lock = fallback, None, threading.Lock()
+        self.ms = deque(maxlen=RUNNER_SLOW_OF)  # the runner's own time for each of the last lines
+        super().__init__([RUNNER_EXE, RUNNER_MODEL], RUNNER_START)
 
     def transcribe(self, audio, **kw):
         with self.lock:
@@ -861,13 +876,47 @@ def vulkan_whisper():
     cls.load_model = load_model
 
 
+class LlamaRunner(Runner):
+    """LFM2 in hushllama.exe: translate() gives what PluginTranslator._lfm2_translate gives, or None for NLLB to take
+    the line. After a failure it is stopped and gives None from then on. One line at a time: only the fast pass's single
+    worker calls it."""
+
+    def __init__(self):
+        super().__init__([LLAMA_EXE, LLAMA_MODEL], RUNNER_START)
+
+    def translate(self, text, trg):
+        if self.p is None:
+            return None
+        # LFM2's chat template, as tokenizer.apply_chat_template(..., add_generation_prompt=True) writes it
+        prompt = (f"<|startoftext|><|im_start|>system\n{_LFM2_PROMPTS[trg]}<|im_end|>\n"
+                  f"<|im_start|>user\n{text}<|im_end|>\n<|im_start|>assistant\n")
+        try:
+            self.p.stdin.write(f"96 1.05 {prompt.encode().hex()}\n".encode())
+            self.p.stdin.flush()
+            f = (self._line(LLAMA_WAIT) or b"").split(b" ")
+            if f == [b"ERR", b"too", b"long"]:  # this line only: the runner reads the next as usual
+                return None
+            # any other ERR too: a failed GPU pass (a broken driver fails every line), a bad request
+            if f[0] != b"OK" or len(f) != 3:
+                raise RuntimeError("no answer")
+            out = "" if f[2] == b"-" else bytes.fromhex(f[2].decode()).decode("utf-8", "ignore")
+        except Exception as e:  # noqa: BLE001 - any failure: NLLB from here
+            print_error(e)
+            print("SubtitleDisplayPlugin: GPU translator stopped; NLLB on the CPU from here")
+            self.stop()
+            return None
+        out = out.strip()
+        return tidy_english(out) if trg == "eng_Latn" else out
+
+
 class PluginTranslator:
     """Translates inside the plugin when the engine sends untranslated text (profile `txt_translate: false`).
 
     The engine runs speech recognition and translation serially on one worker, so a ~1 s translation per
     sentence used to freeze the live line. Here the engine only transcribes, and plugin threads translate:
       - fast: the live-line draft and every final. milmmt4b = MiLMMT-4B via CTranslate2 (~0.6 s, best; live
-        profile), milmmt = MiLMMT-1B (~0.25 s), nllb = NLLB-600M (~0.2 s, rougher; light profile). A final whose
+        profile), milmmt = MiLMMT-1B (~0.25 s), nllb = NLLB-600M (~0.2 s, rougher; light profile), lfm2_vulkan =
+        LFM2 on an AMD or Intel GPU for Japanese<->English (LlamaRunner) and NLLB for the rest. A final whose
         text equals a recent draft reuses that draft's translation.
       - upgrade (optional): re-translates each final before it shows (no quick draft that then changes). lfm2 =
         LFM2-350M-ENJP-MT (JA<->EN, ~0.8 s under load, 0.7 GB; light profile), milmmt4b = MiLMMT-4B int8
@@ -878,7 +927,7 @@ class PluginTranslator:
                  upgrade_model="lfm2"):
         self.show_live, self.show_final, self.upgrade_final = show_live, show_final, upgrade_final
         self.fast_device = fast_device
-        self.fast_model = fast_model or "milmmt"  # milmmt (bfloat16, 2.3 GB) | milmmt_int8 (0.9 GB, a bit slower) | milmmt4b | nllb
+        self.fast_model = fast_model or "milmmt"  # milmmt (bfloat16, 2.3 GB) | milmmt_int8 (0.9 GB, a bit slower) | milmmt4b | nllb | lfm2_vulkan
         self.milmmt = None  # MiLMMT CTranslate2 (tokenizer, generator)
         self.upgrade = upgrade
         self.upgrade_model = upgrade_model or "lfm2"  # lfm2 | milmmt4b
@@ -892,6 +941,8 @@ class PluginTranslator:
         self.recent = {}  # source -> translation of the last few drafts; ~half of finals equal the last draft
         self.inflight = None  # source text the draft worker is translating right now
         self.fast = None  # NLLB (tokenizer, translator)
+        self.gpu = None  # LFM2 on an AMD or Intel GPU (LlamaRunner), with fast_model lfm2_vulkan, once it is ready
+        self.gpu_start = None  # the thread that starts it
         self.lfm2 = None  # LFM2 (tokenizer, model, end-of-turn token ids)
         self.times = deque(maxlen=12)  # seconds per translated line (fast pass), for STATS_FILE
         # names and jargon in any spoken language: Kronii not "cronyism", スパチャ = Super Chat not "spa treat" (bench/mt, 2026-10-07)
@@ -1057,6 +1108,10 @@ class PluginTranslator:
         trg = self._languages()[1]
         if self.milmmt is not None:
             return self._milmmt_translate(text, src, trg)
+        if self.gpu is not None and {src, trg} == {"jpn_Jpan", "eng_Latn"}:
+            out = self.gpu.translate(text, trg)
+            if out:  # None (failed, or this line refused) or empty: NLLB
+                return out
         if self.fast is None or not (_NLLB_CODE.match(src or "") and _NLLB_CODE.match(trg or "")):
             return None
         tokenizer, translator = self.fast
@@ -1077,8 +1132,11 @@ class PluginTranslator:
                 except Exception:
                     traceback.print_exc()
                     self.milmmt = None
+        if self.fast_model == "lfm2_vulkan":  # on its own thread: NLLB takes every line until it is ready
+            self.gpu_start = threading.Thread(target=self._start_gpu, daemon=True)
+            self.gpu_start.start()
         if self.milmmt is None:
-            self.fast = self._load_fast()
+            self.fast = self._load_fast()  # with the GPU translator too: other language pairs, and its fallback
         if self.fast or self.milmmt:
             name = "MiLMMT" if self.milmmt else "NLLB"
             print(f"SubtitleDisplayPlugin: live-line translator ({name}) ready ({time.time() - started:.0f} s)")
@@ -1088,6 +1146,14 @@ class PluginTranslator:
             self._work_loop(False, True)
         else:
             self._work_loop(True, True)
+
+    def _start_gpu(self):
+        try:
+            self.gpu = LlamaRunner()
+            print("SubtitleDisplayPlugin: Japanese<->English translator LFM2 on the GPU (Vulkan)")
+        except Exception as e:  # noqa: BLE001 - NLLB on the CPU
+            print_error(e)
+            print("SubtitleDisplayPlugin: GPU translator did not start; NLLB on the CPU")
 
     def _work_loop(self, take_finals, take_drafts):
         while True:
@@ -1663,8 +1729,9 @@ class SubtitleDisplayPlugin(Plugins.Base):
                 "plugin_translation": True,
                 "plugin_translation_fast_device": {"type": "select", "value": "cuda", "values": ["cuda", "cpu"]},
                 # milmmt = 1B (2.3 GB), milmmt_int8 = same model in 0.9 GB, milmmt4b = 4B int8 (3.8 GB, better, ~2.6x
-                # slower), nllb = fastest and lightest, rougher.
-                "plugin_translation_fast_model": {"type": "select", "value": "milmmt", "values": ["milmmt", "milmmt_int8", "milmmt4b", "nllb"]},
+                # slower), nllb = fastest and lightest, rougher, lfm2_vulkan = LFM2 on an AMD or Intel GPU for
+                # Japanese<->English and NLLB for the rest (see LlamaRunner).
+                "plugin_translation_fast_model": {"type": "select", "value": "milmmt", "values": ["milmmt", "milmmt_int8", "milmmt4b", "nllb", "lfm2_vulkan"]},
                 # A second model re-translates finals and swaps them in: lfm2 = LFM2-350M-ENJP-MT (0.7 GB, light
                 # profile), milmmt4b = MiLMMT-4B int8 (3.8 GB, ~0.6 s, clearly better than the 1B).
                 "plugin_translation_upgrade": False,
