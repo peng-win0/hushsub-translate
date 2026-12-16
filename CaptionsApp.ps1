@@ -54,8 +54,10 @@ if (-not $first) {
 }
 
 # AMD/Intel mode: Whisper large-v3-turbo on an AMD or Intel graphics card through Vulkan (whisper.cpp; captions.ps1
-# downloads it), picked when there is no usable NVIDIA card. Off until that program is a published release file and a
-# graphics card too slow for it hands Whisper back to the processor by itself.
+# downloads it), picked when there is no usable NVIDIA card. A graphics card too slow for it hands Whisper back to the
+# processor by itself (the plugin's RUNNER_SLOW_MS). Off until a build of that program with the encoder window is a
+# published release file pinned in captions.ps1, and the README tells users about the Windows Security alert it raises
+# when ransomware protection is on.
 $amdIntel = $false
 # Best first. GB = peak GPU memory measured with bench/bench.sh (RTX 4060 Laptop; times are English on screen).
 # CPU: no NVIDIA card (AMD, Intel, none), or no room on it. Whisper large-v3-turbo can't keep up with live audio on a
