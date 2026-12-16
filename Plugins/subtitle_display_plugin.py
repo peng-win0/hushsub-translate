@@ -742,7 +742,8 @@ RUNNER_START = 120  # s to load the model
 RUNNER_WAIT = 60  # s for one line, temperature fallback included (bench on a Radeon 780M: at most 9.4 s)
 RUNNER_MAX_TOKENS = 0  # per segment; 0 = no cap
 # Encoder window in 20 ms steps for lines that fit in it with 1.5 s to spare; longer lines get the whole 30 s (0).
-# Offline on a Radeon 780M, 1024 (20.5 s) took about 300 ms less per line than 30 s, at 14.8% CER against 11.8%.
+# Live on a Radeon 780M, 1024 (20.5 s) put English lines on screen 0.2-0.5 s sooner than 30 s, no later than CPU
+# mode's, at 24.6% CER on shown lines against 21.9% (CPU mode: 34.9%).
 RUNNER_AUDIO_CTX = 1024
 
 
