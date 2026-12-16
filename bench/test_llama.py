@@ -1,6 +1,7 @@
 # Offline check of the AMD/Intel GPU translator (LlamaRunner, PluginTranslator with fast_model lfm2_vulkan) against a
 # fake hushllama.exe: the prompt and settings it gets, Japanese<->English only, NLLB for other pairs and for a refused or
-# empty line, and NLLB from then on after a crash, a hang, a bad reply, no GPU, no READY or no program file.
+# empty line, and NLLB from then on after a crash, a hang, a bad reply, a failed GPU pass, no GPU, no READY or no
+# program file. NLLB answers while the runner is still starting.
 # This file is also the fake runner: run with FAKE_LLAMA set, it speaks the runner's protocol.
 # usage: python bench/test_llama.py
 import os
@@ -32,6 +33,8 @@ def fake(mode):
             reply = b"OK 1.0 41 42"  # one field too many
         elif mode == "notok":
             reply = b"READY 1.0 41"
+        elif mode == "err":  # every GPU pass fails (a broken driver: the warm-up failed too, READY came anyway)
+            reply = b"ERR decode"
         elif "LONG" in prompt:  # as the real runner refuses a prompt over its context
             reply = b"ERR too long"
         elif "EMPTY" in prompt:
@@ -39,7 +42,8 @@ def fake(mode):
         elif "CUT" in prompt:  # the token limit can end the output inside a character
             reply = b"OK 1.0 " + (b"cut off at " + "あ".encode()[:2]).hex().encode()
         else:  # a lowercase answer with a subtitle dash and spaces around it, as LFM2 sometimes gives
-            reply = b"OK 1.0 " + f"  - i asked #{n} with {head.decode()} for: {prompt}  ".encode().hex().encode()
+            # the prompt in brackets: the stripped answer keeps its last newline
+            reply = b"OK 1.0 " + f"  - i asked #{n} with {head.decode()} for: [{prompt}]  ".encode().hex().encode()
         out.write(reply + b"\n")
         out.flush()
 
@@ -100,22 +104,25 @@ class Tr:  # NLLB in CTranslate2: the target language token, then the translatio
 sdp.PluginTranslator._load_fast = lambda self: (Tok(), Tr())
 
 
-def prompt(task, text):  # LFM2's chat template as the app's tokenizer writes it
-    return (f"<|startoftext|><|im_start|>system\n{task}<|im_end|>\n<|im_start|>user\n{text}<|im_end|>\n"
-            "<|im_start|>assistant")
+def prompt(task, text):  # LFM2's chat template as the app's tokenizer writes it, in the fake's brackets
+    return (f"[<|startoftext|><|im_start|>system\n{task}<|im_end|>\n<|im_start|>user\n{text}<|im_end|>\n"
+            "<|im_start|>assistant\n]")
 
 
-def make(mode, model="lfm2_vulkan"):
-    """A translator as the plugin makes it with the CPU profile's settings, once its models loaded."""
+def make(mode, model="lfm2_vulkan", wait_gpu=True):
+    """A translator as the plugin makes it with the CPU profile's settings, once NLLB loaded and (wait_gpu) once the
+    GPU translator started or failed."""
     os.environ["FAKE_LLAMA"] = mode
     shown = queue.Queue()
     t = sdp.PluginTranslator(lambda seq, text: shown.put(("live", seq, text)),
                              lambda seq, text: shown.put(("final", seq, text)), None, "cpu", False, model)
     t.glossary_file = os.path.join(tmp, "no-glossary.txt")
     end = time.time() + 30
-    while t.fast is None and time.time() < end:  # NLLB loads after the runner started or failed
+    while t.fast is None and time.time() < end:
         time.sleep(0.05)
     assert t.fast is not None, f"{mode}: translator never loaded"
+    if wait_gpu and t.gpu_start is not None:
+        t.gpu_start.join(30)
     return t, shown
 
 
@@ -198,8 +205,9 @@ try:
     assert t.gpu is None and len(procs) == n, "a runner started for fast_model nllb"
     assert line(t, shown, 1, "こんにちは", "jpn_Jpan") == ("final", 1, "nllb:こんにちは"), "nllb setting: not NLLB"
 
-    # dies on a line, hangs, answers wrong: that line and every later one from NLLB; the runner is stopped
-    for mode in ("crash", "hang", "bad", "notok"):
+    # dies on a line, hangs, answers wrong, fails its GPU pass: that line and every later one from NLLB; the runner is
+    # stopped
+    for mode in ("crash", "hang", "bad", "notok", "err"):
         t, shown = make(mode)
         r = t.gpu
         assert r is not None, f"{mode}: no GPU translator"
@@ -213,18 +221,30 @@ try:
         assert got == ("final", 2, "nllb:またね"), f"{mode}, the next line: {got}"
         assert "GPU translator" not in out.getvalue(), f"{mode}: a stopped runner fails again on the next line"
 
-    # never starts: no Vulkan GPU (exit 3), never READY, something else first, no program file: NLLB at once
+    # never starts: no Vulkan GPU (exit 3), never READY, something else first, no program file: NLLB, and a notice
     sdp.RUNNER_START = 2
     for mode in ("nogpu", "silent", "chatty", "missing"):
         sdp.LLAMA_EXE = os.path.join(tmp, "no-hushllama.exe") if mode == "missing" else EXE
-        t0 = time.time()
-        t, shown = make(mode)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            t, shown = make(mode)
         assert t.gpu is None, f"{mode}: taken as a GPU translator"
-        assert time.time() - t0 < 10, f"{mode}: waited {time.time() - t0:.0f} s"
+        assert "GPU translator did not start; NLLB on the CPU" in out.getvalue(), f"{mode}: no notice"
         assert line(t, shown, 1, "こんにちは", "jpn_Jpan") == ("final", 1, "nllb:こんにちは"), f"{mode}: not NLLB"
         if mode == "silent":
             assert ended(procs[-1]), "a runner that never got ready is still running"
-    sdp.LLAMA_EXE, sdp.RUNNER_START = EXE, 20
+    sdp.LLAMA_EXE = EXE
+
+    # while the runner is still starting, NLLB answers (the start has its own thread)
+    sdp.RUNNER_START = 4
+    t0 = time.time()
+    t, shown = make("silent", wait_gpu=False)
+    got = line(t, shown, 1, "こんにちは", "jpn_Jpan")
+    took = time.time() - t0
+    assert got == ("final", 1, "nllb:こんにちは") and took < 2, f"NLLB waited for the runner's start: {took:.1f} s, {got}"
+    t.gpu_start.join(15)
+    assert t.gpu is None and ended(procs[-1]), "silent: taken, or still running after its start time"
+    sdp.RUNNER_START = 20
 finally:
     for p in procs:
         p.kill()

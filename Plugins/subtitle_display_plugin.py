@@ -894,8 +894,9 @@ class LlamaRunner(Runner):
             self.p.stdin.write(f"96 1.05 {prompt.encode().hex()}\n".encode())
             self.p.stdin.flush()
             f = (self._line(LLAMA_WAIT) or b"").split(b" ")
-            if f[0] == b"ERR":  # this line only (too long): the runner reads the next as usual
+            if f == [b"ERR", b"too", b"long"]:  # this line only: the runner reads the next as usual
                 return None
+            # any other ERR too: a failed GPU pass (a broken driver fails every line), a bad request
             if f[0] != b"OK" or len(f) != 3:
                 raise RuntimeError("no answer")
             out = "" if f[2] == b"-" else bytes.fromhex(f[2].decode()).decode("utf-8", "ignore")
@@ -940,7 +941,8 @@ class PluginTranslator:
         self.recent = {}  # source -> translation of the last few drafts; ~half of finals equal the last draft
         self.inflight = None  # source text the draft worker is translating right now
         self.fast = None  # NLLB (tokenizer, translator)
-        self.gpu = None  # LFM2 on an AMD or Intel GPU (LlamaRunner), with fast_model lfm2_vulkan
+        self.gpu = None  # LFM2 on an AMD or Intel GPU (LlamaRunner), with fast_model lfm2_vulkan, once it is ready
+        self.gpu_start = None  # the thread that starts it
         self.lfm2 = None  # LFM2 (tokenizer, model, end-of-turn token ids)
         self.times = deque(maxlen=12)  # seconds per translated line (fast pass), for STATS_FILE
         # names and jargon in any spoken language: Kronii not "cronyism", スパチャ = Super Chat not "spa treat" (bench/mt, 2026-10-07)
@@ -1130,13 +1132,9 @@ class PluginTranslator:
                 except Exception:
                     traceback.print_exc()
                     self.milmmt = None
-        if self.fast_model == "lfm2_vulkan":
-            try:
-                self.gpu = LlamaRunner()
-                print("SubtitleDisplayPlugin: Japanese<->English translator LFM2 on the GPU (Vulkan)")
-            except Exception as e:  # noqa: BLE001 - NLLB on the CPU
-                print_error(e)
-                print("SubtitleDisplayPlugin: GPU translator did not start; NLLB on the CPU")
+        if self.fast_model == "lfm2_vulkan":  # on its own thread: NLLB takes every line until it is ready
+            self.gpu_start = threading.Thread(target=self._start_gpu, daemon=True)
+            self.gpu_start.start()
         if self.milmmt is None:
             self.fast = self._load_fast()  # with the GPU translator too: other language pairs, and its fallback
         if self.fast or self.milmmt:
@@ -1148,6 +1146,14 @@ class PluginTranslator:
             self._work_loop(False, True)
         else:
             self._work_loop(True, True)
+
+    def _start_gpu(self):
+        try:
+            self.gpu = LlamaRunner()
+            print("SubtitleDisplayPlugin: Japanese<->English translator LFM2 on the GPU (Vulkan)")
+        except Exception as e:  # noqa: BLE001 - NLLB on the CPU
+            print_error(e)
+            print("SubtitleDisplayPlugin: GPU translator did not start; NLLB on the CPU")
 
     def _work_loop(self, take_finals, take_drafts):
         while True:
