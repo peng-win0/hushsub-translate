@@ -1,5 +1,6 @@
 # Offline check of the AMD/Intel GPU Whisper swap (WhisperRunner, vulkan_whisper) against a fake hushwhisper.exe:
-# start, answers, crash, hang, bad replies, two lines at once, a short line, and that the runner's log goes nowhere.
+# start, answers, crash, hang, bad replies, two lines at once, a short line, a GPU too slow, and that the runner's
+# log goes nowhere.
 # This file is also the fake runner: run with FAKE_RUNNER set, it speaks the runner's protocol.
 # usage: python bench/test_runner.py
 import os
@@ -46,7 +47,8 @@ def fake(mode):
         else:
             text = b"%s|%d|%g|%s" % (head, len(audio) // 4, first, b"" if reqs.empty() else b"overlap")
             lang = b"-" if first < 0 and head.split()[1] == b"auto" else b"ja"  # no language found
-            reply = b"OK 1.0 " + lang + b" 2 0 150 0.0100 " + text.hex().encode() + b" 150 200 0.5000 -"
+            ms = first * 1000 if mode == "timed" else 1.0  # "timed": the line took (first sample x 1000) ms
+            reply = b"OK %g " % ms + lang + b" 2 0 150 0.0100 " + text.hex().encode() + b" 150 200 0.5000 -"
         out.write(reply + b"\n")
         out.flush()
 
@@ -209,6 +211,20 @@ try:
     assert tr(fw, np.full(303681, 0.25))[0][0][0].endswith(" 1 0 0|303681|0.25|"), "a longer line: not the whole window"
     assert FW.loads == 0 and procs[-1].poll() is None, "runner stopped"
     procs[-1].kill()
+
+    # a GPU too slow for live captions: once the median of the last 8 lines' own times is above 1.5 s, the runner
+    # answers that line and stops, and the engine's Whisper takes the next ones
+    FW, fw = start("timed")
+    r = fw.model
+    # one 9 s line alone (temperature fallback), then within the median; then a median of exactly 1.5 s: it stays
+    for i, ms in enumerate([9000] + [1000] * 7 + [2000] * 4):
+        segs = tr(fw, np.full(16000, ms / 1000))[0]
+        assert segs != CPU and r.p is not None, f"line {i + 1} ({ms} ms): GPU Whisper stopped"
+    segs = tr(fw, np.full(16000, 2.0))[0]  # the last 8: 3 x 1 s and 5 x 2 s, a median of 2 s
+    assert segs[0][0].endswith("|16000|2|") and r.p is None, f"line 13 (2000 ms): GPU Whisper kept, or its answer lost: {segs}"
+    assert ended(procs[-1]), "a runner too slow for live captions is still running"
+    assert tr(fw, speech)[0] == CPU and FW.loads == 1 and FW.loaded == ARGS, \
+        f"after a runner too slow: not the CPU's text {(FW.loads, FW.loaded)}"
 
     # no Vulkan GPU (exit 3): the engine's Whisper on the CPU, at once, with the engine's settings
     t = time.time()
