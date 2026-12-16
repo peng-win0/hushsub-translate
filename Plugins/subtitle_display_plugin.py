@@ -13,7 +13,6 @@ import json
 import os
 import re
 import shutil
-import statistics
 import struct
 import threading
 import queue
@@ -741,17 +740,18 @@ RUNNER_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".ca
 RUNNER_EXE = os.path.join(RUNNER_DIR, "hushwhisper.exe")
 RUNNER_MODEL = os.path.join(RUNNER_DIR, "ggml-large-v3-turbo-q8_0.bin")
 RUNNER_START = 120  # s to load the model
-RUNNER_WAIT = 60  # s for one line, temperature fallback included (bench on a Radeon 780M: at most 9.4 s)
+RUNNER_WAIT = 60  # s for one line, temperature fallback included (bench on a Radeon 780M: at most 10.6 s)
 RUNNER_MAX_TOKENS = 0  # per segment; 0 = no cap
 # Encoder window in 20 ms steps for lines that fit in it with 1.5 s to spare; longer lines get the whole 30 s (0).
 # Live on a Radeon 780M, 1024 (20.5 s) put English lines on screen 0.2-0.5 s sooner than 30 s, no later than CPU
 # mode's, at 24.6% CER on shown lines against 21.9% (CPU mode: 34.9%).
 RUNNER_AUDIO_CTX = 1024
-# A graphics card too slow for live captions: once the median of the runner's own time over the last 8 lines is above
-# 1.5 s, Whisper moves to the CPU for the rest of the run. A Radeon 780M takes about 0.7 s a line (1 s with the whole
-# window); the median lets a rare slow line through (temperature fallback, up to 9 s).
+# A graphics card too slow for live captions: once 6 of the last 8 lines each took the runner over 1.5 s, Whisper
+# moves to the CPU for the rest of the run. A line with the whole window counts at 1024/1500 of its time (the encoder,
+# most of a pass, grows with the window). A Radeon 780M takes about 0.7 s a line; up to 5 slow lines of 8 (temperature
+# fallback on music or noise, up to 10.6 s) don't count against it.
 RUNNER_SLOW_MS = 1500
-RUNNER_SLOW_LINES = 8
+RUNNER_SLOW_LINES, RUNNER_SLOW_OF = 6, 8
 
 
 class WhisperRunner:
@@ -763,7 +763,7 @@ class WhisperRunner:
     def __init__(self, fallback):
         import subprocess
         self.fallback, self.backup, self.lock, self.lines = fallback, None, threading.Lock(), queue.Queue()
-        self.ms = deque(maxlen=RUNNER_SLOW_LINES)  # the runner's own time for each of the last lines
+        self.ms = deque(maxlen=RUNNER_SLOW_OF)  # the runner's own time for each of the last lines
         # stderr has only the libraries' logs; it goes nowhere, like the captions. It shares the engine's console (hidden),
         # so closing that console ends it with the engine.
         self.p = subprocess.Popen([RUNNER_EXE, RUNNER_MODEL], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -799,7 +799,8 @@ class WhisperRunner:
                     self.stop()
             if self.backup is None:
                 self.backup = self.fallback()
-        # the line that failed keeps the large-v3 log-prob threshold (+0.3) on Whisper small; later lines get small's own
+        # the first line on the CPU (the one that failed, or the next after a slow line) keeps the large-v3 log-prob
+        # threshold (+0.3) on Whisper small; later lines get small's own
         return self.backup.transcribe(audio, **kw)
 
     def _ask(self, audio, kw):
@@ -823,9 +824,10 @@ class WhisperRunner:
                                           text="" if f[i + 3] == b"-" else bytes.fromhex(f[i + 3].decode()).decode("utf-8", "ignore"))
                     for i in range(4, len(f), 4)]
         language = kw.get("language") or (None if f[2] == b"-" else f[2].decode())
-        self.ms.append(float(f[1]))
-        if len(self.ms) == RUNNER_SLOW_LINES and statistics.median(self.ms) > RUNNER_SLOW_MS:
-            print(f"SubtitleDisplayPlugin: GPU Whisper too slow here ({statistics.median(self.ms):.0f} ms a line)")
+        self.ms.append(float(f[1]) * RUNNER_AUDIO_CTX / (ctx or 1500))  # the whole window is 1500 steps
+        if sum(m > RUNNER_SLOW_MS for m in self.ms) >= RUNNER_SLOW_LINES:
+            print(f"SubtitleDisplayPlugin: GPU Whisper too slow here ({RUNNER_SLOW_LINES} of the last {RUNNER_SLOW_OF} "
+                  f"lines over {RUNNER_SLOW_MS} ms)")
             self.stop()
         return segments, types.SimpleNamespace(language=language, language_probability=1.0 if kw.get("language") else None)
 

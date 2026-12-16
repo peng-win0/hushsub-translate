@@ -44,11 +44,14 @@ def fake(mode):
             reply = b"OK 1 ja 2 0 100 0.0100 41"  # says 2 segments, has 1
         elif mode == "err":
             reply = b"ERR 1 ja 0"
+        elif len(audio) < 4 * 1600:  # under 100 ms: no pass, no text, as the real runner answers
+            reply = b"OK 0 " + (b"-" if head.split()[1] == b"auto" else head.split()[1]) + b" 0"
         else:
             text = b"%s|%d|%g|%s" % (head, len(audio) // 4, first, b"" if reqs.empty() else b"overlap")
             lang = b"-" if first < 0 and head.split()[1] == b"auto" else b"ja"  # no language found
             ms = first * 1000 if mode == "timed" else 1.0  # "timed": the line took (first sample x 1000) ms
-            reply = b"OK %g " % ms + lang + b" 2 0 150 0.0100 " + text.hex().encode() + b" 150 200 0.5000 -"
+            # the time as the real runner writes it (%.1f)
+            reply = b"OK %.1f " % ms + lang + b" 2 0 150 0.0100 " + text.hex().encode() + b" 150 200 0.5000 -"
         out.write(reply + b"\n")
         out.flush()
 
@@ -205,23 +208,27 @@ try:
     assert b == "8000 ja 0.2 -0.7 0.8 1 0 1024|8000|-0.5|" and got == ["24000 ja 0.2 -0.7 0.8 1 0 1024|24000|0.5|"], \
         f"two at once: {(b, got)}"
     # a short line, smaller than Python's 8 KB write buffer on the pipe, goes out at once
-    assert tr(fw, np.full(1000, 0.25))[0][0][0] == "1000 ja 0.2 -0.7 0.8 1 0 1024|1000|0.25|", "a short line waits in the buffer"
+    assert tr(fw, np.full(1600, 0.25))[0][0][0] == "1600 ja 0.2 -0.7 0.8 1 0 1024|1600|0.25|", "a short line waits in the buffer"
+    # under 100 ms the runner answers at once with no segments
+    assert tr(fw, np.full(1599, 0.25)) == ([], ("ja", 1.0)), f"under 100 ms: {tr(fw, np.full(1599, 0.25))}"
     # the 20.48 s window holds lines up to 18.98 s (1.5 s to spare); a longer one gets the whole 30 s
     assert tr(fw, np.full(303680, 0.25))[0][0][0].endswith(" 1024|303680|0.25|"), "an 18.98 s line: not the short window"
     assert tr(fw, np.full(303681, 0.25))[0][0][0].endswith(" 1 0 0|303681|0.25|"), "a longer line: not the whole window"
     assert FW.loads == 0 and procs[-1].poll() is None, "runner stopped"
     procs[-1].kill()
 
-    # a GPU too slow for live captions: once the median of the last 8 lines' own times is above 1.5 s, the runner
-    # answers that line and stops, and the engine's Whisper takes the next ones
+    # a GPU too slow for live captions: once 6 of the last 8 lines each took over 1.5 s (a line with the whole window
+    # counted at 1024/1500 of its time), the runner answers that line and stops, and the engine's Whisper takes the next
     FW, fw = start("timed")
     r = fw.model
-    # one 9 s line alone (temperature fallback), then within the median; then a median of exactly 1.5 s: it stays
-    for i, ms in enumerate([9000] + [1000] * 7 + [2000] * 4):
-        segs = tr(fw, np.full(16000, ms / 1000))[0]
+    # a 9 s line (temperature fallback) that leaves the last 8 as the 9th line comes; 5 slow of 8; a line of exactly
+    # 1.5 s; a 2 s line with the whole window (20 s of audio: 1365 ms): still 5 of 8, it stays
+    steps = [(9000, 16000)] + [(1000, 16000)] * 3 + [(2000, 16000)] * 5 + [(1500, 16000), (2000, 320000)]
+    for i, (ms, n) in enumerate(steps):
+        segs = tr(fw, np.full(n, ms / 1000))[0]
         assert segs != CPU and r.p is not None, f"line {i + 1} ({ms} ms): GPU Whisper stopped"
-    segs = tr(fw, np.full(16000, 2.0))[0]  # the last 8: 3 x 1 s and 5 x 2 s, a median of 2 s
-    assert segs[0][0].endswith("|16000|2|") and r.p is None, f"line 13 (2000 ms): GPU Whisper kept, or its answer lost: {segs}"
+    segs = tr(fw, np.full(16000, 2.0))[0]  # the last 8: 6 over 1.5 s
+    assert segs[0][0].endswith("|16000|2|") and r.p is None, f"line 12 (2000 ms): GPU Whisper kept, or its answer lost: {segs}"
     assert ended(procs[-1]), "a runner too slow for live captions is still running"
     assert tr(fw, speech)[0] == CPU and FW.loads == 1 and FW.loaded == ARGS, \
         f"after a runner too slow: not the CPU's text {(FW.loads, FW.loaded)}"
