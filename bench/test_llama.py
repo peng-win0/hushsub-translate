@@ -1,7 +1,7 @@
 # Offline check of the AMD/Intel GPU translator (LlamaRunner, PluginTranslator with fast_model lfm2_vulkan) against a
 # fake hushllama.exe: the prompt and settings it gets, Japanese<->English only, NLLB for other pairs and for a refused or
-# empty line, and NLLB from then on after a crash, a hang, a bad reply, a failed GPU pass, no GPU, no READY or no
-# program file. NLLB answers while the runner is still starting.
+# empty line, and NLLB from then on after a crash, a hang, a bad reply, a failed GPU pass, a GPU too slow, no GPU, no
+# READY or no program file. NLLB answers while the runner is still starting.
 # This file is also the fake runner: run with FAKE_LLAMA set, it speaks the runner's protocol.
 # usage: python bench/test_llama.py
 import os
@@ -35,6 +35,8 @@ def fake(mode):
             reply = b"READY 1.0 41"
         elif mode == "err":  # every GPU pass fails (a broken driver: the warm-up failed too, READY came anyway)
             reply = b"ERR decode"
+        elif mode == "timed":  # the line took the ms it says, written as the real runner writes it (%.1f)
+            reply = b"OK %.1f 41" % float(prompt.split("MS")[1].split()[0])
         elif "LONG" in prompt:  # as the real runner refuses a prompt over its context
             reply = b"ERR too long"
         elif "EMPTY" in prompt:
@@ -220,6 +222,24 @@ try:
             got = line(t, shown, 2, "またね", "jpn_Jpan")
         assert got == ("final", 2, "nllb:またね"), f"{mode}, the next line: {got}"
         assert "GPU translator" not in out.getvalue(), f"{mode}: a stopped runner fails again on the next line"
+
+    # a GPU too slow for live captions: once 6 of the last 8 lines each took over 1.5 s, the runner's answer to that
+    # line is still shown, the runner stops, and NLLB takes the next
+    t, shown = make("timed")
+    r = t.gpu
+    # a 9 s line that leaves the last 8 as the 9th line comes; 5 slow of 8; a line of exactly 1.5 s: still 5 of 8
+    for i, ms in enumerate([9000] + [1500] * 3 + [1501] * 5 + [1500], 1):
+        got = line(t, shown, i, f"MS{ms} {i}", "jpn_Jpan")
+        assert got == ("final", i, "A") and r.p is not None, f"line {i} ({ms} ms): GPU translator stopped: {got}"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        got = line(t, shown, 11, "MS1501 11", "jpn_Jpan")  # the last 8: 6 over 1.5 s
+    assert got == ("final", 11, "A") and r.p is None, f"line 11 (1501 ms): GPU translator kept, or its answer lost: {got}"
+    notice = "GPU translator too slow, NLLB on the CPU from here (6 of the last 8 lines over 1500 ms)"
+    assert out.getvalue().count(notice) == 1, f"too slow: not one notice: {out.getvalue()}"
+    assert ended(procs[-1]), "a GPU translator too slow for live captions is still running"
+    got = line(t, shown, 12, "MS1 12", "jpn_Jpan")
+    assert got == ("final", 12, "nllb:MS1 12"), f"after a GPU translator too slow: {got}"
 
     # never starts: no Vulkan GPU (exit 3), never READY, something else first, no program file: NLLB, and a notice
     sdp.RUNNER_START = 2

@@ -104,8 +104,9 @@ own CMake project. The versions of whisper.cpp, llama.cpp and the Vulkan SDK are
   already exists, or the check for one fails, the workflow fails. For a new build, push a new `runner-vN`.
 - **The app takes one build:** `$runner` in `app/captions.ps1` names its address, size and SHA-256 (from the
   release's `SHA256SUMS`). After publishing a new build, change all three, then run the AMD/Intel mode once. The app
-  fetches the file again when the copy it has is not that size, so the new build replaces the old one at the next
-  Start; a new build of exactly the old size would not. `hushllama.exe` is not downloaded yet: the plugin uses it
+  checks its copy's size and SHA-256 at every Start and fetches the file again when either differs, so the new build
+  replaces the old one, also when both have the same size. A model file is checked by size alone (hashing 0.9 GB takes
+  seconds), so give a new version of one a new file name. `hushllama.exe` is not downloaded yet: the plugin uses it
   only when `plugin_translation_fast_model` is `lfm2_vulkan`, which no profile sets.
 
 ## A microphone test

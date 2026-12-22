@@ -749,12 +749,14 @@ RUNNER_AUDIO_CTX = 1024
 # A graphics card too slow for live captions: once 6 of the last 8 lines each took the runner over 1.5 s, Whisper
 # moves to the CPU for the rest of the run. A line with the whole window counts at 1024/1500 of its time (the encoder,
 # most of a pass, grows with the window). A Radeon 780M takes about 0.7 s a line; up to 5 slow lines of 8 (temperature
-# fallback on music or noise, up to 10.6 s) don't count against it.
+# fallback on music or noise, up to 10.6 s) don't count against it. The translator has the same limit; NLLB on the CPU
+# takes about 0.5 s a line live.
 RUNNER_SLOW_MS = 1500
 RUNNER_SLOW_LINES, RUNNER_SLOW_OF = 6, 8
 # The translator (plugin_translation_fast_model lfm2_vulkan): Japanese<->English lines go to LFM2-350M-ENJP-MT in
 # hushllama.exe, llama.cpp v1.1.1 with Vulkan, beside the engine on its own stdin and stdout as hushwhisper.exe. Other
-# language pairs go to NLLB on the CPU, and so does every line once it fails to start, stops answering or answers wrong.
+# language pairs go to NLLB on the CPU, and so does every line once it fails to start, stops answering, answers wrong
+# or is too slow (RUNNER_SLOW_MS).
 LLAMA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".cache", "hushllama")
 LLAMA_EXE = os.path.join(LLAMA_DIR, "hushllama.exe")
 LLAMA_MODEL = os.path.join(LLAMA_DIR, "LFM2-350M-ENJP-MT-F16.gguf")
@@ -768,6 +770,7 @@ class Runner:
     def __init__(self, cmd, wait):
         import subprocess
         self.lines = queue.Queue()
+        self.ms = deque(maxlen=RUNNER_SLOW_OF)  # the program's own time for each of the last lines
         # stderr has only the libraries' logs; it goes nowhere, like the captions. It shares the engine's console (hidden),
         # so closing that console ends it with the engine.
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -787,6 +790,14 @@ class Runner:
         except queue.Empty:
             return None
 
+    def _time(self, ms, text):
+        """Notes a line's time, and stops a program too slow for live captions; that line's answer still counts."""
+        self.ms.append(ms)
+        if sum(m > RUNNER_SLOW_MS for m in self.ms) >= RUNNER_SLOW_LINES:
+            print(f"SubtitleDisplayPlugin: {text} ({RUNNER_SLOW_LINES} of the last {RUNNER_SLOW_OF} lines over "
+                  f"{RUNNER_SLOW_MS} ms)")
+            self.stop()
+
     def stop(self):
         with contextlib.suppress(OSError):
             self.p.kill()
@@ -801,7 +812,6 @@ class WhisperRunner(Runner):
 
     def __init__(self, fallback):
         self.fallback, self.backup, self.lock = fallback, None, threading.Lock()
-        self.ms = deque(maxlen=RUNNER_SLOW_OF)  # the runner's own time for each of the last lines
         super().__init__([RUNNER_EXE, RUNNER_MODEL], RUNNER_START)
 
     def transcribe(self, audio, **kw):
@@ -839,11 +849,8 @@ class WhisperRunner(Runner):
                                           text="" if f[i + 3] == b"-" else bytes.fromhex(f[i + 3].decode()).decode("utf-8", "ignore"))
                     for i in range(4, len(f), 4)]
         language = kw.get("language") or (None if f[2] == b"-" else f[2].decode())
-        self.ms.append(float(f[1]) * RUNNER_AUDIO_CTX / (ctx or 1500))  # the whole window is 1500 steps
-        if sum(m > RUNNER_SLOW_MS for m in self.ms) >= RUNNER_SLOW_LINES:
-            print(f"SubtitleDisplayPlugin: GPU Whisper too slow here ({RUNNER_SLOW_LINES} of the last {RUNNER_SLOW_OF} "
-                  f"lines over {RUNNER_SLOW_MS} ms)")
-            self.stop()
+        # the whole window is 1500 steps
+        self._time(float(f[1]) * RUNNER_AUDIO_CTX / (ctx or 1500), "GPU Whisper too slow here")
         return segments, types.SimpleNamespace(language=language, language_probability=1.0 if kw.get("language") else None)
 
 
@@ -878,8 +885,8 @@ def vulkan_whisper():
 
 class LlamaRunner(Runner):
     """LFM2 in hushllama.exe: translate() gives what PluginTranslator._lfm2_translate gives, or None for NLLB to take
-    the line. After a failure it is stopped and gives None from then on. One line at a time: only the fast pass's single
-    worker calls it."""
+    the line. After a failure, or once it is too slow (RUNNER_SLOW_MS; that line's answer still counts), it is stopped
+    and gives None from then on. One line at a time: only the fast pass's single worker calls it."""
 
     def __init__(self):
         super().__init__([LLAMA_EXE, LLAMA_MODEL], RUNNER_START)
@@ -900,6 +907,7 @@ class LlamaRunner(Runner):
             if f[0] != b"OK" or len(f) != 3:
                 raise RuntimeError("no answer")
             out = "" if f[2] == b"-" else bytes.fromhex(f[2].decode()).decode("utf-8", "ignore")
+            self._time(float(f[1]), "GPU translator too slow, NLLB on the CPU from here")
         except Exception as e:  # noqa: BLE001 - any failure: NLLB from here
             print_error(e)
             print("SubtitleDisplayPlugin: GPU translator stopped; NLLB on the CPU from here")

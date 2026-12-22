@@ -163,14 +163,16 @@ $translator.cpu = $translator.lite
 $translator.vulkan = $translator.lite
 # AMD/Intel mode: the plugin's Whisper program (whisper.cpp with Vulkan, built from runner/ by this repo's public
 # workflow) and its model, each one file from one pinned address, put in place only once its SHA-256 matches
-$runner = @{ Label = "GPU speech recognition program"; Url = "https://github.com/peng-win0/hushsub-translate/releases/download/runner-v1/hushwhisper.exe"
-             Size = 44336640; Into = "hushwhisper"; Sha = "4632AFD20A8EEC52598609889B173A974DF1A0BBB98799E8DE9BCE96F13F5950"; Done = "hushwhisper\hushwhisper.exe" }
+$runner = @{ Label = "GPU speech recognition program"; Url = "https://github.com/peng-win0/hushsub-translate/releases/download/runner-v2/hushwhisper.exe"
+             Size = 44336640; Into = "hushwhisper"; Sha = "A6EABC882CE6DA3461EDE10165710537523C3AA78FD3449B07F93DB6768E1092"; Done = "hushwhisper\hushwhisper.exe" }
 $whisperGgml = @{ Label = "speech recognition (GPU)"; Url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q8_0.bin"
                   Size = 874188075; Into = "hushwhisper"; Sha = "317EB69C11673C9DE1E1F0D459B253999804EC71AC4C23C17ECF5FBE24E259A1"; Done = "hushwhisper\ggml-large-v3-turbo-q8_0.bin" }
 function Get-Model($m) {
     # $null when the model is there, else why not (the app's status title). A single file of another size is fetched
-    # again, so a newly pinned build replaces the old one
-    $have = if ($m.Url) { (Get-Item -LiteralPath ".cache\$($m.Done)" -ErrorAction SilentlyContinue).Length -eq $m.Size } else { $m.Done | Where-Object { Test-Path -LiteralPath ".cache\$_" } }
+    # again, and so is a program whose SHA-256 differs (two builds can have the same size), so a newly pinned build
+    # replaces the old one. A model goes by its size alone: hashing 0.9 GB at every Start takes seconds
+    $f = if ($m.Url) { Get-Item -LiteralPath ".cache\$($m.Done)" -ErrorAction SilentlyContinue }
+    $have = if ($m.Url) { $f.Length -eq $m.Size -and ($f.Extension -ne ".exe" -or (Get-FileHash -LiteralPath $f.FullName).Hash -eq $m.Sha) } else { $m.Done | Where-Object { Test-Path -LiteralPath ".cache\$_" } }
     if ($have) { return }
     $dir = ".cache\$($m.Into)"
     $zip = if ($m.Url) { "$dir\$(Split-Path $m.Done -Leaf).part" } else { "$dir\$(Split-Path $m.File -Leaf)" }  # else the engine's name for it

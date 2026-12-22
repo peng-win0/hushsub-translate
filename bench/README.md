@@ -15,7 +15,7 @@ each push to `main`, on Python 3.11 like the engine. Run them from the repositor
   the engine's own Whisper takes over when it doesn't start, fails, hangs or is too slow, and its log goes nowhere),
   `test_llama.py` (Japanese<->English translation on an AMD or Intel graphics card, against a fake `hushllama.exe`:
   the prompt it gets, NLLB for other languages and while it starts, and NLLB from then on when it doesn't start,
-  fails or hangs).
+  fails, hangs or is too slow).
 - The app: `test_app.ps1` (the window builds, Help draws the README), `test_a11y.ps1` (a screen reader hears each new status once),
   `test_compat.ps1` (graphics card, mode, browser and language picks, and each mode's model downloads, from local
   files), `test_exe.ps1` (`Hushsub Translate.exe`),
