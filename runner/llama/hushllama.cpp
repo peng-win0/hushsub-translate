@@ -10,7 +10,7 @@
 // there: each distinct token of the prompt and of the output so far has its score divided by it when positive and
 // multiplied by it when not. Exit 3 when Vulkan finds no GPU. stdout belongs to the replies: whatever the libraries
 // print goes to stderr.
-#include "ggml-backend.h"
+#include "../pick_gpu.h"
 #include "llama.h"
 
 #include <fcntl.h>
@@ -108,16 +108,13 @@ int main(int argc, char ** argv) {
 
     llama_backend_init();
     // Without a Vulkan GPU llama.cpp quietly runs on the CPU: refuse, so the app uses its CPU translator instead.
-    bool gpu = false;
-    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
-        const auto t = ggml_backend_dev_type(ggml_backend_dev_get(i));
-        gpu = gpu || t == GGML_BACKEND_DEVICE_TYPE_GPU || t == GGML_BACKEND_DEVICE_TYPE_IGPU;
-    }
-    if (!gpu) { fprintf(stderr, "no GPU\n"); return 3; }
+    ggml_backend_dev_t cards[2] = { nullptr, nullptr };  // the card, then the end of the list
+    if (pick_gpu(&cards[0]) < 0) { fprintf(stderr, "no GPU\n"); return 3; }
 
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = -1;                      // every layer on the GPU
-    mp.split_mode = LLAMA_SPLIT_MODE_NONE;     // all on the first GPU, as hushwhisper (main_gpu 0)
+    mp.devices = cards;                        // the same card as hushwhisper
+    mp.split_mode = LLAMA_SPLIT_MODE_NONE;     // all on it
     llama_model * model = llama_model_load_from_file(argv[1], mp);
     if (!model) { fprintf(stderr, "cannot load %s\n", argv[1]); return 1; }
     const llama_vocab * vocab = llama_model_get_vocab(model);

@@ -53,8 +53,10 @@ jobs:
           $flags = '-DGGML_VULKAN=ON', '-DGGML_NATIVE=OFF', '-DGGML_OPENMP=OFF', '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded', '-DCMAKE_POLICY_DEFAULT_CMP0091=NEW'
           cmake -S runner -B build @flags
           if ($LASTEXITCODE) { throw 'cmake hushwhisper' }
-          cmake --build build --config Release -j 4 --target hushwhisper
+          cmake --build build --config Release -j 4 --target hushwhisper test_pick_gpu
           if ($LASTEXITCODE) { throw 'build hushwhisper' }
+          ./build/bin/Release/test_pick_gpu.exe
+          if ($LASTEXITCODE) { throw 'the wrong graphics card picked' }
           cmake -S runner/llama -B build-llama @flags -DLLAMA_OPENSSL=OFF
           if ($LASTEXITCODE) { throw 'cmake hushllama' }
           cmake --build build-llama --config Release -j 4 --target hushllama
