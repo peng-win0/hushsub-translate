@@ -741,7 +741,10 @@ RUNNER_EXE = os.path.join(RUNNER_DIR, "hushwhisper.exe")
 RUNNER_MODEL = os.path.join(RUNNER_DIR, "ggml-large-v3-turbo-q8_0.bin")
 RUNNER_START = 120  # s to load the model
 RUNNER_WAIT = 60  # s for one line, temperature fallback included (bench on a Radeon 780M: at most 10.6 s)
-RUNNER_MAX_TOKENS = 0  # per segment; 0 = no cap
+# Most tokens of text for a line: 40, and 20 for each second of sound. With no limit Whisper could loop on a scrap of
+# sound: live, 0.4 s of it kept a Radeon 780M busy for 4-9 s while the next lines waited. The app's languages need at
+# most 14 tokens a second. Keep it over 32: whisper.cpp looks for loops only in longer texts.
+RUNNER_TOKENS, RUNNER_TOKENS_PER_S = 40, 20
 # Encoder window in 20 ms steps for lines that fit in it with 1.5 s to spare; longer lines get the whole 30 s (0).
 # Live on a Radeon 780M, 1024 (20.5 s) put English lines on screen 0.2-0.5 s sooner than 30 s, no later than CPU
 # mode's, at 24.6% CER on shown lines against 21.9% (CPU mode: 34.9%).
@@ -836,8 +839,9 @@ class WhisperRunner(Runner):
         t = kw["temperature"]
         inc = t[1] - t[0] if isinstance(t, (list, tuple)) and len(t) > 1 else 0  # the engine's steps are even
         ctx = RUNNER_AUDIO_CTX if a.size + 24000 <= RUNNER_AUDIO_CTX * 320 else 0  # 320 samples a step
+        cap = RUNNER_TOKENS + RUNNER_TOKENS_PER_S * a.size // 16000
         self.p.stdin.write(f"{a.size} {kw.get('language') or 'auto'} {inc:g} {float(kw['log_prob_threshold']):g} "
-                           f"{float(kw['no_speech_threshold']):g} {kw['beam_size']} {RUNNER_MAX_TOKENS} {ctx}\n"
+                           f"{float(kw['no_speech_threshold']):g} {kw['beam_size']} {cap} {ctx}\n"
                            .encode() + a.tobytes())
         self.p.stdin.flush()
         f = (self._line(RUNNER_WAIT) or b"").split(b" ")
