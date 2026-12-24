@@ -1009,15 +1009,17 @@ class PluginTranslator:
                 if not texttranslate_milmmt.download_model(name, force_non_ui_dl=True):
                     raise RuntimeError(f"{name} download failed")
                 print(f"SubtitleDisplayPlugin: converting {name} for CTranslate2 (first start only, a few minutes)")
-                src_dir = text_only(hf_dir) if big else hf_dir
-                files = [f for f in _MILMMT_FILES if os.path.exists(os.path.join(src_dir, f))]
-                # into a temp folder renamed when complete: a stop mid-conversion can't leave a half model.bin
-                ctranslate2.converters.TransformersConverter(src_dir, copy_files=files).convert(
-                    ct2_dir + ".tmp", quantization="int8_bfloat16" if big else "bfloat16", force=True)
-                shutil.rmtree(ct2_dir, ignore_errors=True)
-                os.replace(ct2_dir + ".tmp", ct2_dir)
-                if big:
-                    shutil.rmtree(src_dir, ignore_errors=True)  # the text-only copy was only needed to convert
+                try:
+                    src_dir = text_only(hf_dir) if big else hf_dir
+                    files = [f for f in _MILMMT_FILES if os.path.exists(os.path.join(src_dir, f))]
+                    # into a temp folder renamed when complete: a stop mid-conversion can't leave a half model.bin
+                    ctranslate2.converters.TransformersConverter(src_dir, copy_files=files).convert(
+                        ct2_dir + ".tmp", quantization="int8_bfloat16" if big else "bfloat16", force=True)
+                    shutil.rmtree(ct2_dir, ignore_errors=True)
+                    os.replace(ct2_dir + ".tmp", ct2_dir)
+                finally:  # the text-only copy was only needed to convert; after a failure (a full disk) half a result is no use
+                    shutil.rmtree(hf_dir + "-text", ignore_errors=True)
+                    shutil.rmtree(ct2_dir + ".tmp", ignore_errors=True)
             try:  # also fixes copies converted before
                 add_rope_scaling(ct2_dir, hf_dir)
             except Exception:  # a full disk, a missing config.json: it loads as it is

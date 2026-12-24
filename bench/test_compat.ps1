@@ -1,7 +1,8 @@
 # Offline check: the app finds the right NVIDIA GPU, picks a mode for it (CPU without one, AMD/Intel when that mode is
 # on), maps default browsers, and picks the captions language from Windows'. Loads those functions from CaptionsApp.ps1
 # with nvidia-smi, the registry and Windows' adapter list faked (nothing else runs).
-# Also captions.ps1's device lookup, how it points the profile at the audio, and its downloads (local files only).
+# Also captions.ps1's device lookup, how it points the profile at the audio, its downloads (local files only), and when
+# it stops restarting an engine that keeps crashing.
 # usage: powershell -File bench/test_compat.ps1
 $ast = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\CaptionsApp.ps1", [ref]$null, [ref]$null)
 foreach ($name in "Get-Gpu", "Other-Gpu", "Gpu-Problem", "Pick-Mode", "Check-Auto", "Whisper-Precision", "Default-Browser", "Caption-Language") {
@@ -191,6 +192,7 @@ Invoke-Expression $fn.Extent.Text
 function Save-Log {}
 function Write-Host {}
 $work = Join-Path ([IO.Path]::GetTempPath()) "test_compat_download"
+$profiles = @(Get-ChildItem -LiteralPath "$PSScriptRoot\..\app\Profiles" -Filter *.yaml)
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 $null = New-Item -ItemType Directory "$work\app", "$work\src\z", "$work\pack\inner"
 [IO.File]::WriteAllBytes("$work\src\a.bin", [byte[]](0..255 + 0..255))
@@ -226,14 +228,99 @@ $got = Get-Model @{ Label = "test zip"; File = "z/model.zip"; Size = $zip.Length
 if ($got -or -not (Test-Path -LiteralPath ".cache\zip\inner\model.bin") -or (Test-Path -LiteralPath ".cache\zip\model.zip")) {
     Fail "download from the second mirror: $got, $(Get-ChildItem -LiteralPath .cache -Recurse -Name)"
 }
+# a model that needs more room to convert than to download (Peak) says so before it downloads
+function Write-Host($line) { $script:line = $line }
+$m = @{ Label = "test zip"; File = "z/model.zip"; Size = $zip.Length; Into = "room"; Sha = (Get-FileHash -LiteralPath $zip.FullName).Hash; Done = "ct2\room\model.bin"; Raw = "room\inner\model.bin"; Peak = 1PB }
+$got = Get-Model $m 2>$null
+if ($got -ne "Not enough disk space" -or (Test-Path ".cache\room\*")) { Fail "download without room for what follows: $got, $(Get-ChildItem -LiteralPath .cache -Recurse -Name)" }
+$m.Peak = 1
+$null = New-Item -ItemType Directory .cache\room\.unpack\half  # by a Stop: it took room that is needed
+$got = Get-Model $m 2>$null
+if ($got -or -not (Test-Path -LiteralPath ".cache\room\inner\model.bin")) { Fail "download with room for what follows: $got" }
+# ...and at each later Start until it is converted, less the bytes that are there (256 here: a GB less to ask for)
+$m.File = "z/none.zip"
+$got = Get-Model $m 2>$null
+if ($got) { Fail "download of a model that only has to be converted: $got" }
+$m.Peak = 1PB + 100
+$null = New-Item -ItemType Directory .cache\room\.unpack\half
+$got = Get-Model $m 2>$null
+if ($got -ne "Not enough disk space" -or $script:line -notlike "*needs about $(1PB / 1GB + 1) GB free*") { Fail "no room to convert a downloaded model: $got, $script:line" }
+if (Test-Path -LiteralPath .cache\room\.unpack) { Fail "an unpack cut short keeps its room" }
+$null = New-Item -ItemType File ".cache\ct2\room\model.bin" -Force
+$got = Get-Model $m 2>$null
+if ($got) { Fail "a converted model: $got" }
+function Write-Host {}
+# MiLMMT-4B: its files, the text-only copy the plugin converts, and the result are on the disk at once (bytes of the
+# weights: total_size in its model.safetensors.index.json, the text model's 3,880,263,168 parameters at 2 bytes, model.bin)
+if ($translator.accurate.Peak -lt 8600158944 + 7760526336 + 3885777922) { Fail "room for Accurate's translator: $($translator.accurate.Peak)" }
+"downloads ok"
+
+# captions.ps1's restart loop: three runs in a row that ended before the engine said it was ready, however long it
+# loaded, or within a minute after, stop it with a reason; a run that lasted longer starts the count again. The real loop
+# and Save-Log run; the engine, the clock and the console (its last 1000 rows, as in captions.ps1) are faked. Each run:
+# its seconds until the loop looks at the console, whether it is ready by then, its seconds after that, and the rows it
+# prints in them
+Add-Type -Name Con -Namespace W -MemberDefinition @'
+public static string Out;
+public static string Text() {
+    var r = Out.Split('\n'); int n = System.Math.Min(1000, r.Length);
+    return string.Join("\n", r, r.Length - n, n);
+}
+'@
+$loop = $cap.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.WhileStatementAst] -and "$($_.Condition)" -eq '-not $downloadFailed' }
+$slow, $ready, $brief, $long = @(61, $false, 61, 0), @(61, $true, 61, 0), @(61, $true, 3, 0), @(61, $true, 61, 996)
+foreach ($case in @(@("never ready", @($slow, $slow, $slow, $slow), 3), @("ready each time", @($ready, $ready, $ready, $ready), 0),
+                    @("ready, but brief", @($brief, $brief, $brief, $brief), 3), @("ready in between", @($slow, $slow, $ready, $slow, $slow), 0),
+                    # the last run's ready line, still in the console, isn't this run's; one that scrolls away just as this
+                    # run's comes in (996 rows, and the 4 around them) doesn't hide it
+                    @("ready only at first", @($ready, $slow, $slow, $slow, $slow), 4), @("ready, with a long log", @($long, $long, $long, $long), 0))) {
+    $script:runs = $case[1]; $script:n = 0; $script:clock = [datetime]"2026-01-01"
+    $script:logText = $script:readyAt = $null; [W.Con]::Out = "Loading..."
+    Remove-Item -LiteralPath ".captions-failed" -ErrorAction SilentlyContinue
+    $end = & {
+        foreach ($name in "Hide-Said", "Save-Log") {
+            Invoke-Expression $cap.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true).Extent.Text
+        }
+        function Get-Date { $script:clock }
+        function Start-Sleep {}
+        function Get-Process { $true }
+        function Write-Profile {}
+        function Write-Host($line) { [W.Con]::Out += "`r`n$line" }
+        function Start-Process {
+            if ($script:n -ge $script:runs.Count) { throw "no more runs" }
+            $script:run = $script:runs[$script:n++]; $script:looked = $false
+            [W.Con]::Out += "`r`nLoading..."
+            [pscustomobject]@{ Handle = 1; ExitCode = 1 } | Add-Member ScriptMethod WaitForExit {
+                $script:clock = $script:clock.AddSeconds($script:run[2 * $script:looked])
+                [W.Con]::Out += if ($script:looked) { "`r`nTranscribe: ..." * $script:run[3] } elseif ($script:run[1]) { "`r`nWhispering Tiger is now ready!" }
+                $script:looked; $script:looked = $true
+            } -PassThru
+        }
+        $top, $App, $ProfilePath, $noise = "$work\app", "brave", $profiles[0].FullName, "^no such line$"
+        $downloadFailed, $quickCrashes = $false, 0
+        try { Invoke-Expression $loop.Extent.Text; "stopped" } catch { "$_" }
+    }
+    $failed = "$(Get-Content -LiteralPath .captions-failed -ErrorAction SilentlyContinue)"
+    $want = if ($case[2]) { "stopped", $case[2], "The engine keeps crashing" } else { "no more runs", $script:runs.Count, "" }
+    if ("$end|$script:n|$failed" -ne ($want -join "|")) { Fail "engine that crashes, $($case[0]): $end after $script:n runs, '$failed'" }
+}
+"restarts ok"
+
+# not installed: a folder without the engine's program (antivirus) is said to be that, not a first install
+$status = $ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$state, $title, $text' }, $true)
+$installing, $installed, $zip, $script:installer = $false, $false, $null, $null
+foreach ($want in "Not installed yet", "The engine's program is gone") {
+    . ([scriptblock]::Create($status.Extent.Text))
+    if ($title -ne $want) { Fail "status without the engine: $title, not $want" }
+    $null = New-Item -ItemType Directory audioWhisper -Force
+}
 Pop-Location
 Remove-Item -LiteralPath $work -Recurse -Force
-"downloads ok"
+"status ok"
 
 # The README's privacy promise, in every mode's profile: the engine's websocket and OSC servers off (no open network
 # port: checked live with netstat, the engine has no socket), and nothing saved (no transcript file, no audio). Each
 # line once: a missing one would fall back to the engine's default (its websocket server on 127.0.0.1:5000)
-$profiles = @(Get-ChildItem -LiteralPath "$PSScriptRoot\..\app\Profiles" -Filter *.yaml)
 if ($profiles.Count -lt 5) { Fail "profiles: $($profiles.Count)" }
 foreach ($p in $profiles) {
     $lines = [IO.File]::ReadAllLines($p.FullName)

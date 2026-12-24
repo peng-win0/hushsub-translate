@@ -46,6 +46,7 @@ jobs:
           python -m pip install --disable-pip-version-check anthropic==2.12.0
           python bench/test_judge.py
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_log_privacy.ps1
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_install.ps1
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_update.ps1
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_compat.ps1
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_exe.ps1

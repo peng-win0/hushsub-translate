@@ -223,6 +223,73 @@ assert box and isinstance(box[0], EOFError), f"a cut-off model.bin was not refus
 assert cut_unchanged and cut_files == ["model.bin"], f"a failed copy left its temp file: {cut_files}"
 
 
+# MiLMMT 4B's conversion goes through a text-only copy (7.8 GB): neither that nor the half-made result stays, whether the
+# conversion worked, ran out of disk while it converted, or while it wrote the copy. The real loader and text_only run,
+# with stand-ins for the engine's downloader, safetensors and ctranslate2's converter.
+class SafeOpen:
+    def __init__(self, path, framework):
+        pass
+
+    def __enter__(self):
+        return types.SimpleNamespace(keys=lambda: ["language_model.model.norm", "vision_tower.x"], get_tensor=lambda k: k)
+
+    def __exit__(self, *exc):
+        pass
+
+
+def save_file(tensors, path, metadata):
+    with open(path, "wb") as f:
+        f.write(json.dumps(tensors).encode())
+    if stage == "copy":
+        raise OSError(28, "No space left on device")
+
+
+class Converter:
+    def __init__(self, folder, copy_files):
+        self.folder = folder
+
+    def convert(self, out, quantization, force):
+        sources.append(get(self.folder, "model.safetensors"))
+        os.makedirs(out, exist_ok=force)
+        put(out, "model.bin", ct2_bin(old, links))
+        if stage == "convert":
+            raise OSError(28, "No space left on device")
+
+
+milmmt = types.SimpleNamespace(download_model=lambda name, force_non_ui_dl: True)
+fakes_4b = {"ctranslate2": types.SimpleNamespace(get_cuda_device_count=lambda: 0, Generator=lambda folder, **kw: "generator",
+                                                 converters=types.SimpleNamespace(TransformersConverter=Converter)),
+            "transformers": fakes["transformers"], "safetensors": types.SimpleNamespace(safe_open=SafeOpen),
+            "safetensors.torch": types.SimpleNamespace(save_file=save_file), "Models": types.SimpleNamespace(),
+            "Models.TextTranslation": types.SimpleNamespace(texttranslate_milmmt=milmmt)}
+saved = {k: sys.modules.get(k) for k in fakes_4b}, sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, sys.stdout, sys.stderr
+log, results = io.StringIO(), {}
+try:
+    sys.modules.update(fakes_4b)
+    sys.stdout = sys.stderr = log
+    for stage in "copy", "convert", "done":
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as top:
+            sources = []
+            sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR = os.path.join(top, "hf"), os.path.join(top, "ct2")
+            os.mkdir(sdp.MILMMT4B_HF_DIR)
+            put(sdp.MILMMT4B_HF_DIR, "config.json", json.dumps(config_4b).encode())
+            put(sdp.MILMMT4B_HF_DIR, "model.safetensors", b"weights")
+            loaded = p._load_milmmt(big=True) is not None
+            results[stage] = loaded, sources, sorted(os.listdir(top)), get(sdp.MILMMT4B_HF_DIR, "model.safetensors")
+finally:
+    for k, v in saved[0].items():
+        if v is None:
+            sys.modules.pop(k, None)
+        else:
+            sys.modules[k] = v
+    sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, sys.stdout, sys.stderr = saved[1:]
+said = log.getvalue()
+text_weights = [b'{"model.norm": "language_model.model.norm"}']  # the text part only, without its prefix
+assert results["done"] == (True, text_weights, ["ct2", "hf"], b"weights"), f"the 4B's conversion: {results['done']}\n" + said
+assert results["convert"] == (False, text_weights, ["hf"], b"weights"), f"a failed conversion left files: {results['convert']}\n" + said
+assert results["copy"] == (False, [], ["hf"], b"weights"), f"a failed text-only copy stayed: {results['copy']}\n" + said
+
+
 class Stub(sdp.PluginTranslator):
     calls = []
     srcs = {}

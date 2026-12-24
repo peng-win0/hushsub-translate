@@ -30,7 +30,7 @@ unless you turn on the VRChat chatbox.
 
 What you need:
 
-- Windows 10 or 11, and about 20 GB of free disk space.
+- Windows 10 or 11, and about 20 GB of free disk space (35 GB to set up the Accurate mode).
 - For the best captions, an NVIDIA graphics card: GTX 10 series or newer, with 4 GB of memory or more. Without one,
   the app runs on the processor (CPU) instead. That is slower and misses more words.
 

@@ -47,7 +47,7 @@ if (-not $Zip) {
 }
 if (Test-Path -LiteralPath ".update") { Remove-Item -LiteralPath ".update" -Recurse -Force }
 $tmp = New-Item -ItemType Directory ".update"
-& $tar -xf $Zip -C $tmp.FullName
+& $tar -xf $Zip -C ".update"  # not the full path: Windows' tar can't open one with letters outside the PC's code page
 if ($LASTEXITCODE) { throw "The download is damaged." }
 $root = @(Get-ChildItem -LiteralPath $tmp.FullName -Directory)
 if ($root.Count -ne 1 -or "$(Get-Content -LiteralPath "$($root[0].FullName)\version.txt" -ErrorAction SilentlyContinue)".Trim() -ne $Version) {

@@ -16,6 +16,7 @@ python bench/test_runner.py
 python bench/test_llama.py
 python bench/test_judge.py
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_log_privacy.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_install.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_update.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_compat.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File bench/test_exe.ps1
