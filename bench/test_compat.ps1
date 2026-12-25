@@ -379,6 +379,46 @@ function Start-Install { $script:did += "install" }
 $script:did = ""
 & $press
 if ($script:did -ne "stop install") { Fail "Install pressed under an open console did: $script:did" }
+
+# what the window does with an install that ends, or whose program comes back by itself (allowed in the antivirus): the
+# tick's own lines, on files in this folder. Captions start once, never after the user's Stop, and the download isn't left
+$tick = $ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$tick' }, $true)
+$lines = @(foreach ($start in '$installing = ', '$loading = ', 'if ($script:installer -and (Engine-Installed)', '$installed = ', '$zip = Get-Item ', 'if ($zip -and ') {
+    $tick.Find({ param($n) $n -is [Management.Automation.Language.StatementAst] -and $n.Extent.Text.StartsWith($start) }, $true).Extent.Text })
+if (@($lines -ne $null).Count -ne 6) { Fail "CaptionsApp.ps1 changed, update this test: the tick's install lines" }
+$lines = [scriptblock]::Create($lines -join "`n")
+Invoke-Expression $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Engine-Installed" }, $true).Extent.Text
+function Stop-Install { $script:did += "stop "; $script:installer = $null }
+function Start-Best { $script:did += "start" }
+function Ours-Open { $true }
+# its name; the program is there, the install still runs, its download is there, the step it is at, captions are open,
+# the engine is ready; what the app does, and whether the download stays
+foreach ($case in @("paused", $false, $null, $true, "", $false, $false, "", $true), @("downloading", $false, $true, $true, "", $false, $false, "", $true),
+                  @("unpacked, cleaning up", $true, $true, $true, "unpack", $false, $false, "", $true), @("cleaning up under captions", $true, $true, $true, "unpack", $true, $true, "", $true),
+                  @("cleaning up its folder", $true, $true, $false, "", $false, $false, "", $false), @("done", $true, $false, $false, "", $false, $false, "start", $false),
+                  @("done, with captions open", $true, $false, $false, "", $true, $true, "", $false), @("back while it downloads", $true, $true, $true, "", $false, $false, "stop start", $true),
+                  @("back, its .exe alone", "alone", $true, $true, "", $false, $false, "", $true), @("back, captions started by hand", $true, $true, $true, "", $true, $true, "stop ", $false),
+                  @("back, its captions loading", $true, $null, $true, "", $true, $false, "", $true), @("back, its captions on", $true, $null, $true, "", $true, $true, "", $false),
+                  @("gone again under captions", "gone", $null, $true, "", $true, $true, "", $true), @("back after a pause, ready once", $true, $null, $true, "", $false, $true, "", $true)) {
+    $name, $there, $runs, $zipThere, $at, $isOpen, $ready, $want, $stays = $case
+    Remove-Item -LiteralPath audioWhisper, engine-download.zip, .install-step, .install-error.txt, .captions-ready -Recurse -Force -ErrorAction SilentlyContinue
+    if ($there -and "alone" -ne $there) { $null = New-Item -ItemType Directory audioWhisper\_internal }  # its libraries
+    if ($there -and "gone" -ne $there) { $null = New-Item -ItemType File audioWhisper\audioWhisper.exe -Force }
+    if ($zipThere) { Set-Content -LiteralPath engine-download.zip, .install-error.txt -Value "x" }
+    if ($at) { Set-Content -LiteralPath .install-step -Value $at }
+    if ($ready) { Set-Content -LiteralPath .captions-ready -Value "" }
+    $script:installer = if ($null -ne $runs) { [pscustomobject]@{ HasExited = -not $runs } }
+    $script:did = ""
+    $open, $engine = $isOpen, $isOpen
+    . $lines
+    if ($script:did -ne $want) { Fail "install ${name}: the app did '$script:did', not '$want'" }
+    if ((Test-Path -LiteralPath engine-download.zip) -ne $stays) { Fail "install ${name}: the download stays: $(-not $stays)" }
+    if ($zipThere -and (Test-Path -LiteralPath .install-error.txt) -ne $stays) { Fail "install ${name}: the old install's error stays: $(-not $stays)" }
+    if (-not $isOpen) { continue }
+    $open, $engine = $false, $false  # Stop: the engine closes a minute later
+    . $lines
+    if ($script:did -ne $want) { Fail "install ${name}: captions start again after Stop" }
+}
 Pop-Location
 Remove-Item -LiteralPath $work -Recurse -Force
 "status ok"
@@ -391,8 +431,8 @@ $to = $all | Where-Object { $_.Extent.Text -like 'try {*-not $saved *' }
 if (-not $from -or -not $to) { Fail "CaptionsApp.ps1 changed, update this test: no shortcuts" }
 $code = [IO.File]::ReadAllText("$PSScriptRoot\..\CaptionsApp.ps1").Substring($from.Extent.StartOffset, $to.Extent.EndOffset - $from.Extent.StartOffset)
 $code = $code -replace '\[Environment\]::', '[Links]::' -replace '\$PSScriptRoot', '$place'
-$place = Join-Path ([IO.Path]::GetTempPath()) "wt-links-$PID"
-$exePath, $appIcon, $saved = "$place\Hushsub Translate.exe", "$place\app\icon.ico", $null
+$links = Join-Path ([IO.Path]::GetTempPath()) "wt-links-$PID"
+$saved = $null
 class Links {  # as Windows does: no path for a folder that isn't there, unless told not to look
     static [hashtable] $Folders
     static [string] GetFolderPath([string]$name) { $p = [Links]::Folders[$name]; if (Test-Path -LiteralPath $p) { return $p }; return "" }
@@ -402,31 +442,62 @@ function Note-Error($err) { $script:noted = "$err" }
 $appData = $env:APPDATA
 $shell = New-Object -ComObject WScript.Shell
 $noDrive = "QXZWVUT".ToCharArray() | Where-Object { -not (Test-Path -LiteralPath "${_}:\") } | Select-Object -First 1
-foreach ($case in "no Desktop drive", "Desktop blocked", "Start menu blocked", "all fine") {
-    Remove-Item -LiteralPath $place -Recurse -Force -ErrorAction SilentlyContinue
-    $null = New-Item -ItemType Directory "$place\Desktop", "$place\Programs", "$place\appdata"
-    $env:APPDATA = "$place\appdata"
-    [Links]::Folders = $folders = @{ Desktop = "$place\Desktop"; Programs = "$place\Programs" }
+# each case: where the Start menu's shortcut leads, the old files left on purpose, and whether an error was noted
+$wants = [ordered]@{ "no Desktop drive" = "conhost.exe||False"; "Desktop blocked" = "conhost.exe|Live Captions.lnk|True"; "Start menu blocked" = "none||True"
+                     "all fine" = "conhost.exe||False"; "folder moved" = "Hushsub Translate.exe||False"
+                     "folder moved, Desktop blocked" = "Hushsub Translate.exe|Live Captions.lnk Private Captions.lnk Private Captions.exe|True"
+                     "a folder with odd letters" = "none|Live Captions.lnk|True"; "no shortcuts at all" = "none|Live Captions.lnk|True" }
+foreach ($case in $wants.Keys) {
+    Remove-Item -LiteralPath $links -Recurse -Force -ErrorAction SilentlyContinue
+    $place = "$links\app$(if ($case -like "*odd letters") { "-$([char]0x30C6)$([char]0x0141)" })"  # letters no single code page has
+    $exePath, $appIcon = "$place\Hushsub Translate.exe", "$place\app\icon.ico"
+    $null = New-Item -ItemType Directory $place, "$links\Desktop", "$links\Programs", "$links\appdata"
+    $env:APPDATA = "$links\appdata"
+    [Links]::Folders = $folders = @{ Desktop = "$links\Desktop"; Programs = "$links\Programs" }
     $script:noted = $null
     if ($case -eq "no Desktop drive") { $folders.Desktop = "${noDrive}:\Desktop" }
     else {  # the shortcut of an old version, which becomes today's
-        $s = $shell.CreateShortcut("$place\Desktop\Live Captions.lnk")
+        $s = $shell.CreateShortcut("$links\Desktop\Live Captions.lnk")
         $s.TargetPath, $s.Arguments = "$env:WINDIR\System32\conhost.exe", "`"$place\CaptionsApp.ps1`""
         $s.Save()
     }
+    if ($case -like "*odd letters") { Set-Content -LiteralPath $exePath -Value "x" }
+    if ($case -like "folder moved*") {  # the app has its .exe, the one of an older version too, and shortcuts to the old place
+        Set-Content -LiteralPath $exePath, "$place\Private Captions.exe" -Value "x"
+        foreach ($to in @("Desktop\Private Captions.lnk", "$place\Private Captions.exe"), @("Programs\Hushsub Translate.lnk", "$place\gone\Lost.exe")) {
+            $s = $shell.CreateShortcut("$links\$($to[0])"); $s.TargetPath = $to[1]; $s.Save()
+        }
+    }
     # a folder with the shortcut's name: saving it fails
-    if ($case -eq "Desktop blocked") { $null = New-Item -ItemType Directory "$place\Desktop\Hushsub Translate.lnk" }
-    if ($case -eq "Start menu blocked") { Remove-Item -LiteralPath "$place\Programs" }
+    if ($case -like "*Desktop blocked") { $null = New-Item -ItemType Directory "$links\Desktop\Hushsub Translate.lnk" }
+    if ($case -eq "Start menu blocked") { Remove-Item -LiteralPath "$links\Programs" }
+    if ($case -eq "no shortcuts at all") { function New-Object { throw "no WScript.Shell" } }  # turned off on this PC
     Remove-Variable oldExe, lnkPath, startPath -ErrorAction SilentlyContinue  # the app opens anew each time
     $ended = try { Invoke-Expression $code; $null } catch { "$_" }
+    Remove-Item -LiteralPath function:New-Object -ErrorAction SilentlyContinue
     $env:APPDATA = $appData
     if ($ended) { Fail "shortcuts, ${case}: the app ends: $ended" }
     if ($lnkPath -ne "$($folders.Desktop)\Hushsub Translate.lnk") { Fail "shortcuts, ${case}: the Desktop one is $lnkPath" }
-    $want = switch ($case) { "no Desktop drive" { $true, $false, $false } "Desktop blocked" { $true, $true, $true } "Start menu blocked" { $false, $false, $true } "all fine" { $true, $false, $false } }
-    $got = (Test-Path -LiteralPath "$place\Programs\Hushsub Translate.lnk"), (Test-Path -LiteralPath "$place\Desktop\Live Captions.lnk"), [bool]$script:noted
-    if ("$got" -ne "$want") { Fail "shortcuts, ${case}: in Start, old one left, error noted: $got, not $want ($script:noted)" }
+    $leads = if (Test-Path -LiteralPath $startPath) { Split-Path $shell.CreateShortcut($startPath).TargetPath -Leaf } else { "none" }
+    $left = "$links\Desktop\Live Captions.lnk", "$links\Desktop\Private Captions.lnk", "$place\Private Captions.exe" | Where-Object { Test-Path -LiteralPath $_ } | Split-Path -Leaf
+    $got = "$leads|$left|$([bool]$script:noted)"
+    if ($got -ne $wants[$case]) { Fail "shortcuts, ${case}: $got, not $($wants[$case]) ($script:noted)" }
 }
-Remove-Item -LiteralPath $place -Recurse -Force
+# the Add button, with the Desktop's blocked: the Start menu's is made and the window says which one isn't
+$place = "$links\app"
+$exePath = "$place\Hushsub Translate.exe"
+$null = New-Item -ItemType Directory $lnkPath
+$add = $ast.Find({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Expression)" -eq '$lnkButton' -and "$($n.Member)" -eq "Add_Click" }, $true).Arguments[0].ScriptBlock.GetScriptBlock()
+function Ask($text) { $script:asked = $text }
+$lnkButton = [pscustomobject]@{ Visibility = "Visible" }
+& $add
+if (-not (Test-Path -LiteralPath $startPath)) { Fail "the Add button, Desktop blocked: nothing in the Start menu" }
+if ($lnkButton.Visibility -ne "Visible" -or $script:asked -notlike "*didn't let the app save $lnkPath. *") { Fail "the Add button, Desktop blocked: $($lnkButton.Visibility), says '$script:asked'" }
+Remove-Item -LiteralPath $lnkPath
+$script:asked = ""
+& $add
+if ($lnkButton.Visibility -ne "Collapsed" -or $script:asked -or -not (Test-Path -LiteralPath $lnkPath)) { Fail "the Add button: $($lnkButton.Visibility), says '$script:asked'" }
+Remove-Item -LiteralPath $links -Recurse -Force
 "shortcuts ok"
 
 # The README's privacy promise, in every mode's profile: the engine's websocket and OSC servers off (no open network

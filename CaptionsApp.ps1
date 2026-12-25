@@ -153,7 +153,8 @@ $script:pausedAt = [DateTime]::Now
 $script:ceiling = $null   # Auto: best mode allowed after a step-down (reset by Start and budget changes)
 $script:note = ""         # why Auto stepped down
 $script:full = 0          # checks in a row with the GPU memory full
-function Engine-Installed { Test-Path -LiteralPath "audioWhisper\audioWhisper.exe" }
+# _internal\: its libraries. An antivirus can bring back the .exe alone
+function Engine-Installed { (Test-Path -LiteralPath "audioWhisper\audioWhisper.exe", "audioWhisper\_internal") -notcontains $false }
 # install.ps1 process (one started before this window was last closed keeps downloading: adopt it). Only looked for
 # until the engine is in place: the process list costs 0.2 s of every start.
 $script:installer = if (-not (Engine-Installed)) { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
@@ -1392,27 +1393,32 @@ try { Build-Exe } catch {}  # without it the shortcuts open the script as before
 $desktop, $programs = "Desktop", "Programs" | ForEach-Object { [Environment]::GetFolderPath($_, "DoNotVerify") }
 $lnkPath = "$desktop\Hushsub Translate.lnk"
 $startPath = "$programs\Hushsub Translate.lnk"  # Start menu: search, pin to Start or taskbar
-function Save-Shortcut($s) {
-    if (Test-Path -LiteralPath $exePath) { $s.TargetPath = $exePath; $s.Arguments = "" }
-    else {
-        # conhost --headless: no console window at all (Windows 11 hands a plain powershell.exe to Windows Terminal,
-        # which ignores -WindowStyle Hidden and keeps a PowerShell window open next to the app)
-        $s.TargetPath = "$env:WINDIR\System32\conhost.exe"
-        $s.Arguments = "--headless `"$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\CaptionsApp.ps1`""
-    }
-    $s.WorkingDirectory = $PSScriptRoot
-    # the .exe's own icon (",0": the target's): when the folder is moved or renamed, Windows updates a shortcut's
-    # target but not a separate icon path, which then draws a blank white icon
-    $s.IconLocation = if (Test-Path -LiteralPath $exePath) { ",0" } else { "$appIcon,0" }
-    $s.Save()
+# $false when Windows didn't let it: the shortcut's folder is gone, the ransomware protection blocks it, or this app's
+# path has letters outside the PC's code page, which a shortcut made this way can't take
+function Save-Shortcut($path) {
+    try {
+        $s = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+        if (Test-Path -LiteralPath $exePath) { $s.TargetPath = $exePath; $s.Arguments = "" }
+        else {
+            # conhost --headless: no console window at all (Windows 11 hands a plain powershell.exe to Windows Terminal,
+            # which ignores -WindowStyle Hidden and keeps a PowerShell window open next to the app)
+            $s.TargetPath = "$env:WINDIR\System32\conhost.exe"
+            $s.Arguments = "--headless `"$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\CaptionsApp.ps1`""
+        }
+        $s.WorkingDirectory = $PSScriptRoot
+        # the .exe's own icon (",0": the target's): when the folder is moved or renamed, Windows updates a shortcut's
+        # target but not a separate icon path, which then draws a blank white icon
+        $s.IconLocation = if (Test-Path -LiteralPath $exePath) { ",0" } else { "$appIcon,0" }
+        $s.Save()
+        $true
+    } catch { Note-Error $_; $false }
 }
-$oldExe = Join-Path $PSScriptRoot "Private Captions.exe"
-try {  # one that can't be read or saved (blocked by Windows' ransomware protection) doesn't keep the app from opening
+try {  # the app opens without its shortcuts too
+    $oldExe = Join-Path $PSScriptRoot "Private Captions.exe"
     # this app's shortcut from before 1.3.0 is Live Captions.lnk (before 1.2.3 it also opened a PowerShell window)
     $oldLnkPath = "$desktop\Live Captions.lnk"
     if ((Test-Path -LiteralPath $oldLnkPath) -and "$((New-Object -ComObject WScript.Shell).CreateShortcut($oldLnkPath).Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1")) {
-        Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
-        Remove-Item -LiteralPath $oldLnkPath -ErrorAction SilentlyContinue
+        if (Save-Shortcut $lnkPath) { Remove-Item -LiteralPath $oldLnkPath -ErrorAction SilentlyContinue }
     }
     # shortcuts from before 1.4.6 open the script: now the .exe. Ones from before 1.5.1 point at app.ico, blank once the
     # folder moved: now the .exe's icon. One whose app is gone (the folder was moved or renamed) opens this copy.
@@ -1421,24 +1427,23 @@ try {  # one that can't be read or saved (blocked by Windows' ransomware protect
         $s = if (Test-Path -LiteralPath $p) { (New-Object -ComObject WScript.Shell).CreateShortcut($p) }
         if (-not $s -or -not (Test-Path -LiteralPath $exePath)) { continue }
         $gone = -not $s.TargetPath -or -not (Test-Path -LiteralPath $s.TargetPath)
-        if ($gone -or "$($s.Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1") -or ($s.TargetPath -eq $exePath -and $s.IconLocation -ne ",0")) { Save-Shortcut $s }
+        if ($gone -or "$($s.Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1") -or ($s.TargetPath -eq $exePath -and $s.IconLocation -ne ",0")) { $null = Save-Shortcut $p }
     }
     # the app was Private Captions before 1.5.0: its shortcuts become Hushsub Translate.lnk, a taskbar pin opens Hushsub Translate.exe,
     # and the old .exe goes (while it still runs, at the next start). Only this folder's: never another copy's.
     $pinPath = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Private Captions.lnk"
+    $opensOld = $false  # a shortcut that couldn't be changed still opens the old .exe: then that stays too
     foreach ($p in "$desktop\Private Captions.lnk", "$programs\Private Captions.lnk", $pinPath) {
         if (-not (Test-Path -LiteralPath $p)) { continue }
         $s = (New-Object -ComObject WScript.Shell).CreateShortcut($p)
         if ($s.TargetPath -ne $oldExe -and -not "$($s.Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1")) { continue }
-        if ($p -eq $pinPath) { Save-Shortcut $s; continue }  # renaming a pin's file would unpin it
-        Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path (Split-Path $p) "Hushsub Translate.lnk"))
-        Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue
+        $new = if ($p -eq $pinPath) { $p } else { Join-Path (Split-Path $p) "Hushsub Translate.lnk" }
+        if (-not (Save-Shortcut $new)) { $opensOld = $true }
+        elseif ($p -ne $pinPath) { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue }  # renaming a pin's file would unpin it
     }
-} catch { Note-Error $_ }
-Remove-Item -LiteralPath $oldExe, (Join-Path $PSScriptRoot "Private Captions.old.exe") -ErrorAction SilentlyContinue
-# the first start: in Start search like any installed app (the desktop shortcut stays a choice)
-try {
-    if (-not $saved -and -not (Test-Path -LiteralPath $startPath)) { Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut($startPath) }
+    if (-not $opensOld) { Remove-Item -LiteralPath $oldExe, (Join-Path $PSScriptRoot "Private Captions.old.exe") -ErrorAction SilentlyContinue }
+    # the first start: in Start search like any installed app (the desktop shortcut stays a choice)
+    if (-not $saved -and -not (Test-Path -LiteralPath $startPath)) { $null = Save-Shortcut $startPath }
 } catch { Note-Error $_ }
 # About: what the app is built with, privacy and terms (following the settings), help, feedback
 $repo = "https://github.com/peng-win0/hushsub-translate"
@@ -1617,8 +1622,9 @@ $win.Add_KeyDown({ param($s, $e) if ($e.Key -eq "Escape" -and $helpTab.Visibilit
 Show-About
 if ((Test-Path -LiteralPath $lnkPath) -and (Test-Path -LiteralPath $startPath)) { $lnkButton.Visibility = "Collapsed" }
 $lnkButton.Add_Click({
-    foreach ($p in $lnkPath, $startPath) { Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut($p) }
-    $lnkButton.Visibility = "Collapsed"
+    $not = @($lnkPath, $startPath | Where-Object { -not (Save-Shortcut $_) })
+    if ($not) { $null = Ask "Windows didn't let the app save $($not -join ' or '). Check that the folder is there. If it is, Windows' ransomware protection may block it: allow Hushsub Translate there, then try again." "OK" }
+    else { $lnkButton.Visibility = "Collapsed" }
 })
 
 $script:ticks = 0
@@ -1654,8 +1660,15 @@ $tick = {
     if ($script:stopping -and -not $open -and (-not $engine -or ([DateTime]::Now - $script:stopAt).TotalSeconds -gt 30)) { $script:stopping = $null }
     # new budget / step down: start again only after the old engine has released the GPU (then free memory is right)
     if ($script:restart -and -not $open -and -not $engine) { $script:restart = $false; Start-Best; $open = Ours-Open }
-    # Install done: on to the first captions (their models download now), no second press and wait
-    if ($script:installer -and -not $installing -and (Engine-Installed) -and -not $open -and -not $engine) { $script:installer = $null; Start-Best; $open = Ours-Open }
+    # Install done: on to the first captions (their models download now), no second press and wait. The same when the
+    # program comes back while its download runs (allowed in the antivirus), and that download ends. Once: with captions
+    # open already, Start and Stop are the user's
+    $loading = (Test-Path -LiteralPath "engine-download.zip") -and -not (Test-Path -LiteralPath ".install-step")
+    if ($script:installer -and (Engine-Installed) -and (-not $installing -or $loading)) {
+        if ($installing) { Stop-Install; $installing = $false }
+        $script:installer = $null
+        if (-not $open -and -not $engine) { Start-Best; $open = Ours-Open }
+    }
     $paused = $open -and (Test-Path -LiteralPath ".captions-paused")
     $on = ($open -and -not $paused) -or $script:restart  # captions on, or about to be
     if ($on -and $engine -and ++$script:ticks % 5 -eq 0) { Check-Auto }
@@ -1683,6 +1696,11 @@ $tick = {
     $where = if ($pick -eq "system") { "on this PC" } else { "in $name" }
     $step = "$(Get-Content -LiteralPath '.install-step' -ErrorAction SilentlyContinue)"
     $zip = Get-Item -LiteralPath "engine-download.zip" -ErrorAction SilentlyContinue
+    # the program came back by itself: nothing else would remove its 4.8 GB download. Only once that engine works: the
+    # antivirus can take it again
+    if ($zip -and $installed -and -not $installing -and $open -and (Test-Path -LiteralPath ".captions-ready")) {
+        Remove-Item -LiteralPath $zip.FullName, ".install", ".install-step", ".install-error.txt" -Recurse -Force -ErrorAction SilentlyContinue
+    }
     $gb = $zip.Length / 1GB
     # captions.ps1 downloading a model: name, zip, size (name only while it checks and unpacks it)
     $dl = if ($open) { @("$(Get-Content -LiteralPath '.captions-download' -ErrorAction SilentlyContinue)".Split("`t") | Where-Object { $_ }) }

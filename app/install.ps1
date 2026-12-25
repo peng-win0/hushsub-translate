@@ -7,7 +7,9 @@ $ErrorActionPreference = "Stop"
 $top = Split-Path $PSScriptRoot  # the app's folder: this script is in its app\
 trap { Set-Content -LiteralPath "$top\.install-error.txt" -Value "$_"; exit 1 }  # shown by the app
 Set-Location -LiteralPath $top
-if (Test-Path -LiteralPath "audioWhisper\audioWhisper.exe") { return }
+function Installed { (Test-Path -LiteralPath "audioWhisper\audioWhisper.exe", "audioWhisper\_internal") -notcontains $false }  # the .exe alone, back from an antivirus, is no engine
+function Clear-Old { foreach ($d in "audioWhisper", "toolchain") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } } }
+if (Installed) { return }
 # left by a run that was cut off: up to 8.8 GB of room the download may need
 Remove-Item -LiteralPath ".install-step" -ErrorAction SilentlyContinue
 if (Test-Path -LiteralPath ".install") { Remove-Item -LiteralPath ".install" -Recurse -Force }
@@ -40,14 +42,14 @@ if ($hash -ne $sha256) {
     Remove-Item -LiteralPath $zip
     throw "The download was damaged and has been deleted."
 }
-if (Test-Path -LiteralPath "audioWhisper\audioWhisper.exe") {  # back while this downloaded (allowed in the antivirus): keep that one
+if (Installed) {  # back while this downloaded (allowed in the antivirus): keep that one
     foreach ($f in $zip, ".install-step") { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
     return
 }
 Set-Content -LiteralPath ".install-step" -Value "unpack"
 # An audioWhisper\ that lost its program would keep the new one from moving in; its toolchain\ may have lost files too.
 # Before unpacking: the new files need the room these take (8.8 GB)
-foreach ($d in "audioWhisper", "toolchain") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
+Clear-Old
 $tmp = New-Item -ItemType Directory ".install"
 & $tar -xf $zip -C ".install"  # not the full path: Windows' tar can't open one with letters outside the PC's code page
 if ($LASTEXITCODE -ne 0) { Expand-Archive -LiteralPath $zip -DestinationPath $tmp.FullName -Force }
@@ -58,8 +60,9 @@ if (-not $exe) { throw $taken }
 # Keep this app's own files (Plugins\, Profiles\, ...) where names clash.
 # audioWhisper\ last: its .exe is what counts as installed, so a move that fails before it (toolchain\ locked by
 # antivirus) runs again on the next Install instead of leaving the engine without ffmpeg
+Clear-Old  # again: an antivirus can put the old .exe back meanwhile, and the new folder would then stay out
 Get-ChildItem -LiteralPath $exe.Directory.Parent.FullName -Force | Where-Object { -not (Test-Path -LiteralPath $_.Name) } |
     Sort-Object { $_.Name -eq $exe.Directory.Name } | Move-Item -Destination $top
-if (-not (Test-Path -LiteralPath "audioWhisper\audioWhisper.exe")) { throw $taken }
+if (-not (Installed)) { throw $taken }
 # installed: one that stays (held by an antivirus) is no failure, and mustn't keep the 4.8 GB zip
 foreach ($f in $zip, ".install-step", ".install") { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
