@@ -134,6 +134,44 @@ def checks(_root=None, n=0):
     press(root, -80, 40)
     assert (root.winfo_x(), root.winfo_y()) == (x0, y0), "and back"
 
+    # a finished line that no longer fits after the one before it. Live line off (the app's default): nobody has read a
+    # draft of it, so it shows whole, from its first word. Live line on: its first words were read already, and the rows
+    # on screen stay where they are
+    width = root.winfo_width() - round(60 * s)
+    before, word = "the line before this one", "word"
+    while p.cc_font.measure(before) < width * 0.5:
+        before += " more"
+    long = "First " + word
+    while p.cc_font.measure(long) < width * 1.7:
+        long += " " + word
+    assert p.cc_font.measure(before) < width < p.cc_font.measure(long) < width * 1.8, "two rows, but not after another line"
+    rows = lambda: [p.text_canvas.itemcget(i, "text") for i in p.text_canvas.find_withtag("cc")][::-1]  # top row first
+    for live, whole in (True, False), (False, True):
+        p.cc_live = live
+        p.update_queue.put(([], ""))
+        p.update_queue.put(([before], ""))
+        pump(root, 0.1)
+        assert rows() == [before], rows()
+        p.update_queue.put(([before, long], ""))
+        pump(root, 0.1)
+        assert len(rows()) == 2 and (" ".join(rows()) == long) is whole, f"a long line, Live line {live}: {rows()}"
+        assert rows()[1].endswith(long[-20:]), rows()
+        up = rows()[1]
+        p.update_queue.put(([before, long, "And " + before], ""))  # the next line: rows on screen only move up
+        pump(root, 0.1)
+        assert any(row.startswith(up) for row in rows()), f"the next line, Live line {live}: {rows()}"
+    p.cc_live = False
+    p.update_queue.put((["Yes.", "Yes."], ""))
+    pump(root, 0.1)
+    assert rows() == ["Yes. Yes."], f"said twice: {rows()}"
+    longer = " ".join([long] * 2)  # three rows and more: its end shows, as before
+    p.update_queue.put(([longer], ""))
+    pump(root, 0.1)
+    assert len(rows()) == 2 and longer.endswith(" ".join(rows())), rows()
+    p.cc_live = True
+    p.update_queue.put((["first caption line here"], ""))
+    pump(root, 0.1)
+
     # scrolling back: the wheel shows earlier lines with a hint above them, a click or 15 s idle returns to live
     from collections import deque
     p.history = deque(f"Line {i}." for i in range(6))
