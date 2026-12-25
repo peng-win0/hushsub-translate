@@ -80,8 +80,8 @@ what was said. Most reports match one of the README's troubleshooting entries.
     `on_enable`, `on_disable`) still exist, and the profile keys that `app/captions.ps1` and `CaptionsApp.ps1` write.
   - Run `node bench/osv.mjs` (it sends only package names and versions to OSV.dev) and update the counts in
     `docs/details.md`, "Known issues in the engine's libraries".
-- **A model:** change its entry (`File`, or `Url` for a single file, plus `Size` and `Sha`) at the top of
-  `app/captions.ps1`. For LFM2, change
+- **A model:** change its entry (`File`, or `Url` for a single file, plus `Size` and `Sha`; for MiLMMT
+  also `Raw` and `Peak`) at the top of `app/captions.ps1`. For LFM2, change
   `LFM2_REVISION` and every file's SHA-256 in `LFM2_SHA256`, in the plugin (only the files listed there are
   downloaded; each install checks its files again at its next start, as its `checked.txt` names the old commit). First, measure it against the current one
   with the kit in `bench/`.

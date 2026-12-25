@@ -123,10 +123,13 @@ function Save-Log {
     if ($null -eq $t -or $t -eq $script:logText) { return }
     $script:logText = $t
     # this run's own line, below the last run's end (counting the lines missed one when an older one scrolled away)
-    if (-not $script:readyAt -and ($t -split "The caption engine stopped \(")[-1].Contains("Whispering Tiger is now ready!")) {
+    $run = ($t -split "The caption engine stopped \(")[-1]
+    if (-not $script:readyAt -and $run.Contains("Whispering Tiger is now ready!")) {
         $script:readyAt = Get-Date
         Set-Content -LiteralPath ".captions-ready" -Value ""  # the app: "On" (until then "Starting": the engine loads for ~1 min)
     }
+    # Accurate and Balanced: the app says that the captions come from the small translator
+    if ($run -match "MiLMMT(-4B)? translator unavailable") { Set-Content -LiteralPath ".captions-fallback" -Value "" }
     $t = Hide-Said ((@($t -split "`r`n") -notmatch $noise) -join "`r`n")
     try { [IO.File]::WriteAllText("$top\.captions-log", $t) } catch {}  # UTF-8; the app may be reading it: next second
 }
@@ -150,11 +153,11 @@ $whisperSmall = @{ Label = "speech recognition (small)"; File = "Whisper-CT2/new
                    Sha = "58021A0635469D240B9AFCE7360A191F401BF6151BDE527301500083A007EBE3"; Done = "whisper\small-ct2-fp16\model.bin" }
 # MiLMMT: the plugin converts the download for CTranslate2 (milmmt_ct2) on its first start
 $translator = @{
-    balanced = @{ Label = "translator (MiLMMT-1B)"; File = "MiLMMT-46/MiLMMT-46-1B-v1.0.zip"; Size = 1578663629; Into = "milmmt\MiLMMT-46-1B-v1.0"
+    balanced = @{ Label = "translator (MiLMMT-1B)"; File = "MiLMMT-46/MiLMMT-46-1B-v1.0.zip"; Size = 1578663629; Into = "milmmt\MiLMMT-46-1B-v1.0"; Peak = 4100000000
                   Sha = "CE9F7FC1782D075D0234363217B7BADB2CC385667FC6FE11F24704E81CAFF760"
-                  Done = "milmmt_ct2\MiLMMT-46-1B-v1.0\model.bin", "milmmt\MiLMMT-46-1B-v1.0\model.safetensors" }
-    # Peak: bytes on the disk at once while it converts: the original (8.0 GB), its text-only copy (7.2 GB, only then) and
-    # the result (3.6 GB). Raw: the original's last file
+                  Done = "milmmt_ct2\MiLMMT-46-1B-v1.0\model.bin"; Raw = "milmmt\MiLMMT-46-1B-v1.0\model.safetensors" }
+    # Peak: bytes on the disk at once while it converts: the original (1B: 1.9 GB, 4B: 8.0 GB), the 4B's text-only copy
+    # (7.2 GB, only then) and the result (1.9 and 3.6 GB). Raw: the original's last file
     accurate = @{ Label = "translator (MiLMMT-4B)"; File = "MiLMMT-46/MiLMMT-46-4B-v1.0.zip"; Size = 6761091060; Into = "milmmt\MiLMMT-46-4B-v1.0"; Peak = 20400000000
                   Sha = "13CFB1DB5585C77CF0220D6BE6B51EEC084D296B3E4C851F7D8E9D3FE026CA7C"
                   Done = "milmmt_ct2\MiLMMT-46-4B-v1.0\model.bin"; Raw = "milmmt\MiLMMT-46-4B-v1.0\model-00002-of-00002.safetensors" }
@@ -325,9 +328,9 @@ while (-not $downloadFailed) {
         $limit = 30  # the profiles' value (the engine rewrites the profile, so a scaled value must not stay behind)
     }
 
-    Write-Profile (Resolve-Path -LiteralPath $ProfilePath).Path $process $device $limit $cpuThreads
+    Write-Profile (Resolve-Path -LiteralPath $ProfilePath).ProviderPath $process $device $limit $cpuThreads
 
-    Remove-Item -LiteralPath ".captions-ready" -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback" -ErrorAction SilentlyContinue  # the last run's
     $script:readyAt = $null
     $engine = Start-Process -FilePath "audioWhisper\audioWhisper.exe" -ArgumentList "--config", "`"$ProfilePath`"" -NoNewWindow -PassThru
     $null = $engine.Handle  # keep the handle so ExitCode is available later

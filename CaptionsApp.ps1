@@ -30,6 +30,9 @@ if ($PSScriptRoot -like "$([IO.Path]::GetTempPath())*") {  # opened inside the Z
         $null = New-Item -ItemType Directory $target -Force
         Get-ChildItem -LiteralPath $PSScriptRoot -Force | Copy-Item -Destination $target -Recurse -Force
         $null = New-Item -ItemType File "$target\.install-now" -Force  # the double-click was the Install press too: one click to captions
+    } else {  # its updater may be the part that fails (1.8.0's, for some user names): a newer ZIP brings its own
+        try { if ([version]"$(Get-Content -LiteralPath version.txt)" -gt [version]"$(Get-Content -LiteralPath "$target\version.txt")") {
+            Copy-Item -LiteralPath "app\update.ps1" -Destination "$target\app\update.ps1" -Force } } catch {}
     }
     $exe = "$target\Hushsub Translate.exe"
     if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe }
@@ -42,6 +45,10 @@ Remove-Item -LiteralPath "Live Captions.bat", "Private Captions.bat" -ErrorActio
 if (Test-Path -LiteralPath "app\captions.ps1") {
     foreach ($f in "glossary.txt", "fake-lines.txt") { if (Test-Path -LiteralPath $f) { Move-Item -LiteralPath $f "app\$f" -Force -ErrorAction SilentlyContinue } }
     Remove-Item -LiteralPath "captions.ps1", "install.ps1", "update.ps1", "launcher.cs", "icon.ico", "app.ico", "Profiles", "fonts" -Recurse -Force -ErrorAction SilentlyContinue
+}
+if ($PSScriptRoot -match '[\[\]]') {  # PowerShell takes them for a pattern: no file is found by its short name, so nothing ever counts as installed
+    [void][Windows.MessageBox]::Show("Hushsub Translate can't run in a folder with [ or ] in its name or path. Move or rename the folder, then open it again.", "Hushsub Translate")
+    return
 }
 # One window, like any app: starting it again brings the open window to the front (two windows would fight over one engine)
 $instance = New-Object Threading.Mutex($false, "Local\PrivateCaptionsApp")
@@ -271,7 +278,7 @@ function Start-Captions($m, $gpu) {
         -replace '^current_language: .*', "current_language: '$($from[0])'" -replace '^src_lang: .*', "src_lang: $($from[1])" -replace '^trg_lang: .*', "trg_lang: $($to[1])" `
         -replace '^((realtime_)?whisper_precision): .*', "`$1: $(Whisper-Precision $m $gpu)"
     [IO.File]::WriteAllLines($yamlPath, [string[]]$yaml)  # UTF-8 without BOM
-    Remove-Item -LiteralPath ".captions-window", ".captions-stats", ".captions-failed", ".captions-log", ".captions-download", ".captions-ready", ".captions-restart", ".captions-mic-blocked" -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath ".captions-window", ".captions-stats", ".captions-failed", ".captions-log", ".captions-download", ".captions-ready", ".captions-restart", ".captions-mic-blocked", ".captions-fallback" -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath ".captions-paused" -ErrorAction SilentlyContinue
     $ps = "powershell -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSScriptRoot\app\captions.ps1`"" +
           " -ProfilePath `"app\Profiles\$($modes[$m].Profile).yaml`" -App $script:app -Title `"Hushsub Translate - $m (close to stop)`""
@@ -1296,6 +1303,7 @@ $button.Add_Click({
     if ($script:updateApply -and $script:updater -and -not $script:updater.HasExited) { return }
     if (-not (Engine-Installed)) {
         if ($script:installer -and -not $script:installer.HasExited) { Stop-Install; return }  # Pause
+        if (Ours-Open) { Stop-Captions }  # the engine's program went as captions started: their console would keep the new one from starting
         Start-Install
     }
     elseif ($script:restart -or ((Ours-Open) -and -not (Test-Path -LiteralPath ".captions-paused"))) { $script:restart = $false
@@ -1692,8 +1700,9 @@ $tick = {
             if ($step -eq "verify") { "Busy", "Installing", "Checking the download..." }
             elseif ($step -eq "unpack") { "Busy", "Installing", "Unpacking the engine (a few minutes)..." }
             else { "Busy", "Installing", ("Downloading the engine: {0:0.0} of 4.8 GB.{1}" -f $gb, $speed) } }
+        elseif ($updating -and $script:updateApply) { "Busy", "Updating", "The app reopens when it is done." }
         elseif (-not $installed) {
-            if ($script:installer) { "Bad", "Install failed", "$(Get-Content -LiteralPath '.install-error.txt' -Raw -ErrorAction SilentlyContinue) Press $again to retry." }
+            if ($script:installer -or (Test-Path -LiteralPath ".install-error.txt")) { "Bad", "Install failed", "$(Get-Content -LiteralPath '.install-error.txt' -Raw -ErrorAction SilentlyContinue) Press $again to retry." }
             elseif ($zip) { "Off", "Download paused", ("{0:0.0} of 4.8 GB downloaded." -f $gb) }
             elseif (Test-Path -LiteralPath "audioWhisper") { "Bad", "The engine's program is gone", "audioWhisper.exe disappeared: most likely your antivirus removed it. Allow it there first, then press Install (4.8 GB)." }
             else { "Off", "Not installed yet", "Downloads the engine (4.8 GB) and its models (2-8 GB), then starts captions." } }
@@ -1701,7 +1710,7 @@ $tick = {
         elseif ($dl.Count -eq 3) { "Busy", "Downloading the $($dl[0])", ("{0:0.0} of {1:0.0} GB.{2}" -f ($have / 1GB), ($total / 1GB), $speed) }
         elseif ($dl) { "Busy", "Preparing the $($dl[0])", "A minute or two..." }
         elseif ($paused -or $script:stopping) { "Off", "Off", $off }  # the engine waits paused, or closes in the background
-        elseif ($open -and $engine -and (Test-Path -LiteralPath ".captions-stats")) { "On", "On: $script:running", "Captions appear over the video. $script:note" }
+        elseif ($open -and $engine -and (Test-Path -LiteralPath ".captions-stats")) { "On", "On: $script:running", "Captions appear over the video.$(if (Test-Path -LiteralPath '.captions-fallback') { " $script:running's own translator didn't load, so the basic one translates (Show log says why)." }) $script:note" }
         elseif ($open -and $engine -and -not (Test-Path -LiteralPath ".captions-ready")) { "Busy", "Starting", "Loading models: about a minute, longer the first time." }
         elseif ($open -and $engine) { "On", "On: $script:running", "Captions appear when someone speaks." }
         elseif ($failed) { "Bad", ("$(Get-Content -LiteralPath '.captions-failed' -ErrorAction SilentlyContinue)" -replace '^1?$', "The engine keeps crashing"), "See the log below. Press Stop, then Start." }

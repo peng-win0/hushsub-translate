@@ -1132,6 +1132,7 @@ class PluginTranslator:
                 try:
                     self._milmmt_translate("こんにちは", "jpn_Jpan", "eng_Latn")  # warm up now, not on the first caption
                 except Exception:
+                    print("SubtitleDisplayPlugin: MiLMMT translator unavailable")  # the app looks for these words
                     traceback.print_exc()
                     self.milmmt = None
         if self.fast_model == "lfm2_vulkan":  # on its own thread: NLLB takes every line until it is ready

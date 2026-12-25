@@ -60,5 +60,12 @@ $err = Run (Release "1.5.0" $false) "1.5.0"
 Check (-not $err -and "$(Get-Content "$app\version.txt")" -eq "2.0.0" -and -not (Test-Path "$app\.update-done")) "a lower version is never installed ($err)"
 $err = Run (Release "10.0.0" $false) "10.0.0"  # as text, "10.0.0" sorts before "2.0.0"
 Check (-not $err -and "$(Get-Content "$app\version.txt")" -eq "10.0.0") "10.0.0 is newer than 2.0.0 and installs ($err)"
+$local = $app  # by its network name: PowerShell's own path of such a folder is no file name for .NET
+$app = "\\localhost\" + $app.Substring(0, 1) + "$" + $app.Substring(2)
+if (Test-Path -LiteralPath $app) {
+    [IO.File]::WriteAllLines("$local\app\glossary.txt", [string[]]"MyWord = Mine")
+    $err = Run (Release "11.0.0" $false) "11.0.0"
+    Check (-not $err -and "$(Get-Content "$local\version.txt")" -eq "11.0.0" -and "$(Lines "$local\app\glossary.txt")" -like "MyWord = Mine NewWord*") "an app in a network folder updates ($err)"
+} else { "skipped: an app in a network folder (no \\localhost share here)" }
 Remove-Item $t -Recurse -Force
 "ALL PASSED"

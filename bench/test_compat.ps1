@@ -252,6 +252,10 @@ if ($got) { Fail "a converted model: $got" }
 function Write-Host {}
 # MiLMMT-4B: its files, the text-only copy the plugin converts, and the result are on the disk at once (bytes of the
 # weights: total_size in its model.safetensors.index.json, the text model's 3,880,263,168 parameters at 2 bytes, model.bin)
+if ($translator.balanced.Peak -lt 1999811208 + 1999809338) { Fail "room for Balanced's translator: $($translator.balanced.Peak)" }  # the 1B: no copy
+foreach ($m in "balanced", "accurate") {  # downloaded but not converted yet (or converted, the original deleted): no second download
+    if (@($translator[$m].Done).Count -ne 1 -or $translator[$m].Done -notlike "milmmt_ct2\*" -or $translator[$m].Raw -notlike "milmmt\*") { Fail "$m's translator: what counts as downloaded" }
+}
 if ($translator.accurate.Peak -lt 8600158944 + 7760526336 + 3885777922) { Fail "room for Accurate's translator: $($translator.accurate.Peak)" }
 "downloads ok"
 
@@ -268,6 +272,8 @@ public static string Text() {
 }
 '@
 $loop = $cap.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.WhileStatementAst] -and "$($_.Condition)" -eq '-not $downloadFailed' }
+# a drive only PowerShell knows: like a network folder, its .Path is no file name for .NET
+$null = New-PSDrive -Name wtprofiles -PSProvider FileSystem -Root $profiles[0].DirectoryName
 $slow, $ready, $brief, $long = @(61, $false, 61, 0), @(61, $true, 61, 0), @(61, $true, 3, 0), @(61, $true, 61, 996)
 foreach ($case in @(@("never ready", @($slow, $slow, $slow, $slow), 3), @("ready each time", @($ready, $ready, $ready, $ready), 0),
                     @("ready, but brief", @($brief, $brief, $brief, $brief), 3), @("ready in between", @($slow, $slow, $ready, $slow, $slow), 0),
@@ -284,19 +290,25 @@ foreach ($case in @(@("never ready", @($slow, $slow, $slow, $slow), 3), @("ready
         function Get-Date { $script:clock }
         function Start-Sleep {}
         function Get-Process { $true }
-        function Write-Profile {}
+        function Write-Profile($path) { if (-not [IO.File]::Exists($path)) { throw "the profile's path isn't one .NET can write to: $path" } }
         function Write-Host($line) { [W.Con]::Out += "`r`n$line" }
         function Start-Process {
             if ($script:n -ge $script:runs.Count) { throw "no more runs" }
+            # .captions-ready, -stats, -fallback: what the window says of this run
+            if (@(Test-Path -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback") -contains $true) { throw "the last run's files are left" }
             $script:run = $script:runs[$script:n++]; $script:looked = $false
             [W.Con]::Out += "`r`nLoading..."
             [pscustomobject]@{ Handle = 1; ExitCode = 1 } | Add-Member ScriptMethod WaitForExit {
+                if ($script:looked) {
+                    if ((Test-Path -LiteralPath ".captions-ready") -ne $script:run[1]) { throw ".captions-ready isn't there when the engine is ready, or is when it isn't" }
+                    Set-Content -LiteralPath ".captions-stats", ".captions-fallback" -Value "300"  # as a run leaves them
+                }
                 $script:clock = $script:clock.AddSeconds($script:run[2 * $script:looked])
                 [W.Con]::Out += if ($script:looked) { "`r`nTranscribe: ..." * $script:run[3] } elseif ($script:run[1]) { "`r`nWhispering Tiger is now ready!" }
                 $script:looked; $script:looked = $true
             } -PassThru
         }
-        $top, $App, $ProfilePath, $noise = "$work\app", "brave", $profiles[0].FullName, "^no such line$"
+        $top, $App, $ProfilePath, $noise = "$work\app", "brave", "wtprofiles:\$($profiles[0].Name)", "^no such line$"
         $downloadFailed, $quickCrashes = $false, 0
         try { Invoke-Expression $loop.Extent.Text; "stopped" } catch { "$_" }
     }
@@ -304,6 +316,20 @@ foreach ($case in @(@("never ready", @($slow, $slow, $slow, $slow), 3), @("ready
     $want = if ($case[2]) { "stopped", $case[2], "The engine keeps crashing" } else { "no more runs", $script:runs.Count, "" }
     if ("$end|$script:n|$failed" -ne ($want -join "|")) { Fail "engine that crashes, $($case[0]): $end after $script:n runs, '$failed'" }
 }
+& {
+    Invoke-Expression $cap.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Hide-Said" }, $true).Extent.Text
+    Invoke-Expression $cap.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Save-Log" }, $true).Extent.Text
+    $top, $noise = "$work\app", "^no such line$"
+    # Accurate or Balanced on the basic translator, by the words the plugin prints: noticed for this run, not the last one's
+    foreach ($case in @("MiLMMT-4B translator unavailable`r`nThe caption engine stopped (exit code 1). Restarting...`r`nLoading...", $false),
+                      @("SubtitleDisplayPlugin: MiLMMT-4B translator unavailable", $true), @("SubtitleDisplayPlugin: MiLMMT translator unavailable", $true)) {
+        Remove-Item -LiteralPath ".captions-fallback" -ErrorAction SilentlyContinue
+        $script:logText = $null; [W.Con]::Out = $case[0]
+        Save-Log
+        if ((Test-Path -LiteralPath ".captions-fallback") -ne $case[1]) { Fail "basic translator noticed: $(-not $case[1]) in '$($case[0])'" }
+    }
+}
+Remove-Item -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback" -ErrorAction SilentlyContinue
 "restarts ok"
 
 # not installed: a folder without the engine's program (antivirus) is said to be that, not a first install
@@ -314,6 +340,35 @@ foreach ($want in "Not installed yet", "The engine's program is gone") {
     if ($title -ne $want) { Fail "status without the engine: $title, not $want" }
     $null = New-Item -ItemType Directory audioWhisper -Force
 }
+$status = [scriptblock]::Create($status.Extent.Text)
+$zip, $gb, $again = "a zip", 4.8, "Resume"
+. $status
+if ($title -ne "Download paused") { Fail "status of a paused download: $title" }
+Set-Content -LiteralPath .install-error.txt -Value "Antivirus took it."  # by an install the window was closed after
+. $status
+if ("$title. $text" -notlike "Install failed. Antivirus took it.*Press Resume to retry.") { Fail "status of a failed install, after the window is opened again: $title. $text" }
+$updating, $script:updateApply = $true, $true  # Start is off meanwhile
+. $status
+if ($title -ne "Updating") { Fail "status while an update installs: $title" }
+$updating, $script:updateApply = $false, $false
+$installed, $open, $engine, $script:running, $script:note = $true, $true, $true, "Balanced", ""
+Set-Content -LiteralPath .captions-stats -Value "300"
+. $status
+if ("$title. $text".Trim() -ne "On: Balanced. Captions appear over the video.") { Fail "status with captions on: $title. $text" }
+Set-Content -LiteralPath .captions-fallback -Value ""
+. $status
+if ($text -notlike "*Balanced's own translator didn't load*") { Fail "status with captions on the basic translator: $title. $text" }
+
+# Install pressed while the captions' console is still open (the engine's program went as they started): it closes, else
+# captions couldn't start once the engine is back
+$press = $ast.Find({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Expression)" -eq '$button' -and "$($n.Member)" -eq "Add_Click" }, $true).Arguments[0].ScriptBlock.GetScriptBlock()
+function Engine-Installed { $false }
+function Ours-Open { $true }
+function Stop-Captions { $script:did += "stop " }
+function Start-Install { $script:did += "install" }
+$script:did = ""
+& $press
+if ($script:did -ne "stop install") { Fail "Install pressed under an open console did: $script:did" }
 Pop-Location
 Remove-Item -LiteralPath $work -Recurse -Force
 "status ok"

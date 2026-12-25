@@ -35,6 +35,7 @@ function Expand-Archive { throw "tar didn't unpack it" }  # the slow way out, fo
 if (Test-Path $t) { Remove-Item $t -Recurse -Force }
 Engine "good" $true
 Engine "noexe" $false
+Set-Content "$t\bad.zip" "no zip"
 
 Broken-Home
 $err = Install "good.zip" "good.zip"
@@ -43,6 +44,51 @@ Check ((Here "audioWhisper\_internal\new.dll") -and -not (Here "audioWhisper\old
 Check ((Here "toolchain\ffmpeg.txt") -and -not (Here "toolchain\old.txt")) "...its toolchain too"
 Check ((Here "Plugins\mine.py") -and -not (Here "Plugins\theirs.py")) "...and the app's own files stay"
 Check (-not ((Here "engine-download.zip") -or (Here ".install") -or (Here ".install-step"))) "...and the download and temp folder don't"
+
+# the first time: nothing to clear away
+Broken-Home
+Remove-Item -LiteralPath "$app\audioWhisper", "$app\toolchain" -Recurse
+$err = Install "good.zip" "good.zip"
+Check (-not $err -and (Here "audioWhisper\audioWhisper.exe")) "a first install ($err)"
+
+# an unpack that fails: the broken engine's room was free for it, and the next try starts by clearing what it left
+Broken-Home
+$err = Install "bad.zip" "bad.zip"
+Check ($err -like "*tar didn't unpack it*" -and -not ((Here "audioWhisper") -or (Here "toolchain"))) "the broken engine goes before the new one is unpacked ($err)"
+Remove-Item -LiteralPath "$app\engine-download.zip"
+$left = Here ".install"
+$err = Install "good.zip" "nowhere.zip"
+Check ($err -like "Download failed*" -and $left -and -not (Here ".install")) "a half-unpacked engine goes before the download ($err)"
+
+# a file that can't be moved (held by an antivirus): the program isn't in place yet, so Install runs again
+Broken-Home
+$err = & {
+    function Move-Item {
+        param([Parameter(ValueFromPipeline)]$Item, $Destination)
+        process {
+            if ($Item.Name -eq "toolchain") { throw "in use" }
+            Microsoft.PowerShell.Management\Move-Item -LiteralPath $Item.FullName -Destination $Destination
+        }
+    }
+    Install "good.zip" "good.zip"
+}
+Check ($err -like "*in use*" -and -not (Here "audioWhisper\audioWhisper.exe")) "a move that fails doesn't count as installed ($err)"
+
+# installed, but a file of the temp folder is held: no failure, and the 4.8 GB zip doesn't stay
+Broken-Home
+$held = @{}
+$err = & {
+    function Move-Item {
+        param([Parameter(ValueFromPipeline)]$Item, $Destination)
+        process {
+            Microsoft.PowerShell.Management\Move-Item -LiteralPath $Item.FullName -Destination $Destination
+            if (-not $held.File) { $held.File = [IO.File]::Open("$app\.install\Plugins\theirs.py", "Open", "Read", "None") }
+        }
+    }
+    Install "good.zip" "good.zip"
+}
+$held.File.Close()
+Check (-not $err -and (Here "audioWhisper\audioWhisper.exe") -and -not (Here "engine-download.zip")) "a temp file that stays is no failed install, and the zip goes ($err)"
 
 # antivirus takes the program while it is unpacked: the zip was whole (its hash matched), so it stays for the next try
 Broken-Home

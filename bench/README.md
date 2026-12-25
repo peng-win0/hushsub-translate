@@ -20,7 +20,8 @@ each push to `main`, on Python 3.11 like the engine. Run them from the repositor
   `test_compat.ps1` (graphics card, mode, browser and language picks, and each mode's model downloads, from local
   files), `test_exe.ps1` (`Hushsub Translate.exe`),
   `test_log_privacy.ps1` (the log hides what was said, and **Copy** in **Show log** hides the folder and user name),
-  `test_update.ps1` (updates), `test_zip.ps1` (installing from the ZIP).
+  `test_install.ps1` (installing the engine, from a small local zip), `test_update.ps1` (updates), `test_zip.ps1`
+  (installing from the ZIP).
 - The bench: `test_judge.py` (`mt/judge.py` against a fake Claude API: what each request sends, each score lands on
   the right runner, refusals, cut-off answers and API errors). It needs `pip install anthropic==2.12.0`, no key.
 
