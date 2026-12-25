@@ -304,14 +304,14 @@ foreach ($case in @(@("never ready", @($slow, $slow, $slow, $slow), 3), @("ready
         function Write-Host($line) { [W.Con]::Out += "`r`n$line" }
         function Start-Process {
             if ($script:n -ge $script:runs.Count) { throw "no more runs" }
-            # .captions-ready, -stats, -fallback: what the window says of this run
-            if (@(Test-Path -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback") -contains $true) { throw "the last run's files are left" }
+            # .captions-ready, -stats, -fallback, -preparing: what the window says of this run
+            if (@(Test-Path -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback", ".captions-preparing") -contains $true) { throw "the last run's files are left" }
             $script:run = $script:runs[$script:n++]; $script:looked = $false
             [W.Con]::Out += "`r`nLoading..."
             [pscustomobject]@{ Handle = 1; ExitCode = 1 } | Add-Member ScriptMethod WaitForExit {
                 if ($script:looked) {
                     if ((Test-Path -LiteralPath ".captions-ready") -ne $script:run[1]) { throw ".captions-ready isn't there when the engine is ready, or is when it isn't" }
-                    Set-Content -LiteralPath ".captions-stats", ".captions-fallback" -Value "300"  # as a run leaves them
+                    Set-Content -LiteralPath ".captions-stats", ".captions-fallback", ".captions-preparing" -Value "300"  # as a run leaves them
                 }
                 $script:clock = $script:clock.AddSeconds($script:run[2 * $script:looked])
                 [W.Con]::Out += if ($script:looked) { "`r`nTranscribe: ..." * $script:run[3] } elseif ($script:run[1]) { "`r`nWhispering Tiger is now ready!" }
@@ -338,8 +338,18 @@ foreach ($case in @(@("never ready", @($slow, $slow, $slow, $slow), 3), @("ready
         Save-Log
         if ((Test-Path -LiteralPath ".captions-fallback") -ne $case[1]) { Fail "basic translator noticed: $(-not $case[1]) in '$($case[0])'" }
     }
+    # the first start: the engine says it is ready while the plugin still prepares the translator (its file is there)
+    Remove-Item -LiteralPath ".captions-ready" -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath ".captions-preparing" -Value ""
+    $script:logText = $script:readyAt = $null; [W.Con]::Out = "Whispering Tiger is now ready!"
+    Save-Log
+    if ((Test-Path -LiteralPath ".captions-ready") -or $script:readyAt) { Fail "ready while the translator is still being prepared" }
+    Remove-Item -LiteralPath ".captions-preparing"
+    [W.Con]::Out += "`r`nSubtitleDisplayPlugin: live-line translator (MiLMMT) ready (90 s)"
+    Save-Log
+    if (-not (Test-Path -LiteralPath ".captions-ready")) { Fail "not ready once the translator is prepared" }
 }
-Remove-Item -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback" -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback", ".captions-preparing" -ErrorAction SilentlyContinue
 "restarts ok"
 
 # not installed: a folder without the engine's program (antivirus) is said to be that, not a first install
@@ -362,6 +372,12 @@ $updating, $script:updateApply = $true, $true  # Start is off meanwhile
 if ($title -ne "Updating") { Fail "status while an update installs: $title" }
 $updating, $script:updateApply = $false, $false
 $installed, $open, $engine, $script:running, $script:note = $true, $true, $true, "Balanced", ""
+Set-Content -LiteralPath .captions-preparing -Value ""
+. $status
+if ("$title. $text" -ne "Starting. Preparing the translator: a few minutes, first start only.") { Fail "status while the translator is prepared: $title. $text" }
+Remove-Item -LiteralPath .captions-preparing
+. $status
+if ("$title. $text" -notlike "Starting. Loading models: *") { Fail "status while the engine loads: $title. $text" }
 Set-Content -LiteralPath .captions-stats -Value "300"
 . $status
 if ("$title. $text".Trim() -ne "On: Balanced. Captions appear over the video.") { Fail "status with captions on: $title. $text" }
@@ -380,9 +396,31 @@ $script:did = ""
 & $press
 if ($script:did -ne "stop install") { Fail "Install pressed under an open console did: $script:did" }
 
+# after Stop the engine waits paused, and closes after a minute or for an update that is about to install; never while it
+# still loads or prepares its translator (that would start over). Without an engine (captions wait for the browser)
+# nothing is lost. The tick's own lines
+$tick = $ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$tick' }, $true)
+$lines = @(foreach ($start in '$starting = ', 'if ($paused -and $starting)', 'if ($paused -and -not $s') {
+    $tick.Find({ param($n) $n -is [Management.Automation.Language.StatementAst] -and $n.Extent.Text.StartsWith($start) }, $true).Extent.Text })
+if (@($lines -ne $null).Count -ne 3) { Fail "CaptionsApp.ps1 changed, update this test: the tick's lines that close a paused engine" }
+$lines = [scriptblock]::Create($lines -join "`n")
+function Stop-Captions { $script:did = "closes" }
+# its name; the engine runs, it is ready, an update waits, minutes since Stop, already closing; what happens
+foreach ($case in @("loading, with an update", $true, $false, $true, 0, $null, ""), @("loading, for long", $true, $false, $false, 5, $null, ""),
+                  @("ready, with an update", $true, $true, $true, 0, $null, "closes"), @("ready, just stopped", $true, $true, $false, 0, $null, ""),
+                  @("ready, for long", $true, $true, $false, 5, $null, "closes"), @("ready, closing already", $true, $true, $true, 5, "sent", ""),
+                  @("no engine, with an update", $false, $false, $true, 0, $null, "closes"), @("no engine, for long", $false, $false, $false, 5, $null, "closes")) {
+    $name, $engine, $isReady, $wantUpdate, $minutes, $script:stopping, $want = $case
+    if ($isReady) { Set-Content -LiteralPath .captions-ready -Value "" } else { Remove-Item -LiteralPath .captions-ready -ErrorAction SilentlyContinue }
+    $paused, $script:did, $script:pausedAt = $true, "", [DateTime]::Now.AddMinutes(-$minutes)
+    . $lines
+    if ($script:did -ne $want) { Fail "paused engine, ${name}: '$script:did', not '$want'" }
+    if ($engine -and -not $isReady -and ([DateTime]::Now - $script:pausedAt).TotalSeconds -gt 30) { Fail "paused engine, ${name}: its minute began while it loaded" }
+}
+Remove-Item -LiteralPath .captions-ready -ErrorAction SilentlyContinue
+
 # what the window does with an install that ends, or whose program comes back by itself (allowed in the antivirus): the
 # tick's own lines, on files in this folder. Captions start once, never after the user's Stop, and the download isn't left
-$tick = $ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$tick' }, $true)
 $lines = @(foreach ($start in '$installing = ', '$loading = ', 'if ($script:installer -and (Engine-Installed)', '$installed = ', '$zip = Get-Item ', 'if ($zip -and ') {
     $tick.Find({ param($n) $n -is [Management.Automation.Language.StatementAst] -and $n.Extent.Text.StartsWith($start) }, $true).Extent.Text })
 if (@($lines -ne $null).Count -ne 6) { Fail "CaptionsApp.ps1 changed, update this test: the tick's install lines" }
@@ -511,6 +549,12 @@ foreach ($p in $profiles) {
         $key = $want.Split(":")[0] + ":"
         $have = @($lines | Where-Object { $_.StartsWith($key) })
         if ($have.Count -ne 1 -or $have[0] -cne $want) { Fail "$($p.Name): $key $($have -join ' / ')" }
+    }
+    # captions nobody has moved open in the middle, 60 pixels above the screen's bottom edge (over the taskbar)
+    foreach ($want in "x_position: -1", "y_position: -1", "top: 0", "bottom: 60") {
+        $key = $want.Split(":")[0]
+        $have = @($lines | Where-Object { $_ -match "^    ${key}: " })
+        if ($have.Count -ne 1 -or $have[0].Trim() -cne $want) { Fail "$($p.Name): the captions' first place, $($have -join ' / '), not $want" }
     }
     # the app sets Whisper's precision on these two lines at each Start, so each is there once
     foreach ($key in "whisper_precision: ", "realtime_whisper_precision: ") {

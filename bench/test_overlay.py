@@ -271,6 +271,25 @@ def checks(_root=None, n=0):
     print("overlay ok")
 
 
+def never_moved(_root=None, n=0):  # captions nobody moved: in the middle, a fixed step above the screen's bottom edge
+    p, root = plugin, plugin.root
+    pump(root, 0.3)
+    s = p.cc_scale
+
+    def spot():
+        return root.winfo_x(), root.winfo_y() + root.winfo_height()
+    want = (-50000 - round(900 * s)) // 2, -20000 - round(80 * s)
+    assert spot() == want, f"captions nobody moved open at {spot()}, not {want}"
+    assert not os.path.exists(sdp.POSITION_FILE) and p.settings["x_position"] == p.settings["y_position"] == -1, "a start keeps no spot"
+    write_style({"captionSize": "300"}, 2_000_000_400)
+    pump_until(root, lambda: p.cc_font.cget("size") == 60)
+    pump(root, 0.1)
+    assert spot() == want, f"a style change moved the captions to {spot()}, not {want}"
+    assert not os.path.exists(sdp.POSITION_FILE), "a style change alone keeps no spot"
+    root.destroy()
+    print("first place ok")
+
+
 write_style({}, 1_000_000_000)
 with open(sdp.POSITION_FILE, "w") as f:
     json.dump({"x": -10000, "y": -10000}, f)  # off-screen; dragged there earlier, maybe in another mode
@@ -282,4 +301,15 @@ plugin._display_lock = threading.RLock()  # as init() makes it
 plugin.transcriptions, plugin.transcription_times, plugin._pending = [], {}, {}
 plugin._sources, plugin.originals = {}, {}
 sdp.tk.Tk.mainloop = checks  # run the checks in place of the window's main loop
+plugin.tkinter_thread_func()
+
+os.remove(sdp.POSITION_FILE)
+write_style({"captionSize": "200"}, 2_000_000_300)  # taller than the profile's window_height
+sdp.tk.Tk.winfo_screenwidth, sdp.tk.Tk.winfo_screenheight = lambda w: -50000, lambda w: -20000  # on the pretend monitor
+last, plugin = plugin, Stub()
+plugin.settings = dict(Stub.settings, x_position=-1, y_position=-1)
+plugin.update_queue, plugin._display_lock = queue.Queue(), last._display_lock
+plugin.transcriptions, plugin.transcription_times, plugin._pending = [], {}, {}
+plugin._sources, plugin.originals = {}, {}
+sdp.tk.Tk.mainloop = never_moved
 plugin.tkinter_thread_func()

@@ -62,9 +62,9 @@ if (-not $first) {
 
 # AMD/Intel mode: Whisper large-v3-turbo on an AMD or Intel graphics card through Vulkan (whisper.cpp; captions.ps1
 # downloads it), picked when there is no usable NVIDIA card. A graphics card too slow for it hands Whisper back to the
-# processor by itself (the plugin's RUNNER_SLOW_MS). Off until a build of that program with the encoder window is a
-# published release file pinned in captions.ps1, and the README tells users about the Windows Security alert it raises
-# when ransomware protection is on.
+# processor by itself (the plugin's RUNNER_SLOW_MS). Off until a build of that program with the encoder window and the
+# card choice (runner/pick_gpu.h; runner-v2 doesn't have it yet) is a published release file pinned in captions.ps1, and
+# the README tells users about the Windows Security alert it raises when ransomware protection is on.
 $amdIntel = $false
 # Best first. GB = peak GPU memory measured with bench/bench.sh (RTX 4060 Laptop; times are English on screen).
 # CPU: no NVIDIA card (AMD, Intel, none), or no room on it. Whisper large-v3-turbo can't keep up with live audio on a
@@ -1738,7 +1738,7 @@ $tick = {
         elseif ($dl) { "Busy", "Preparing the $($dl[0])", "A minute or two..." }
         elseif ($paused -or $script:stopping) { "Off", "Off", $off }  # the engine waits paused, or closes in the background
         elseif ($open -and $engine -and (Test-Path -LiteralPath ".captions-stats")) { "On", "On: $script:running", "Captions appear over the video.$(if (Test-Path -LiteralPath '.captions-fallback') { " $script:running's own translator didn't load, so translations are basic or missing (Show log says why)." }) $script:note" }
-        elseif ($open -and $engine -and -not (Test-Path -LiteralPath ".captions-ready")) { "Busy", "Starting", "Loading models: about a minute, longer the first time." }
+        elseif ($open -and $engine -and -not (Test-Path -LiteralPath ".captions-ready")) { "Busy", "Starting", $(if (Test-Path -LiteralPath ".captions-preparing") { "Preparing the translator: a few minutes, first start only." } else { "Loading models: about a minute, longer the first time." }) }
         elseif ($open -and $engine) { "On", "On: $script:running", "Captions appear when someone speaks." }
         elseif ($failed) { "Bad", ("$(Get-Content -LiteralPath '.captions-failed' -ErrorAction SilentlyContinue)" -replace '^1?$', "The engine keeps crashing"), "See the log below. Press Stop, then Start." }
         elseif ($open -and $pick -eq "system") { "Busy", "Waiting for speakers", "Captions begin once Windows has speakers or headphones." }
@@ -1766,8 +1766,9 @@ $tick = {
     # a paused engine keeps the GPU awake (no sleep, battery): it closes after a minute off, or for an update that is
     # about to install (a newer version alone leaves it loaded, so Start still resumes at once). Not while it still
     # loads: the first start converts its model for minutes, and closing would throw that away
-    if ($paused -and -not (Test-Path -LiteralPath ".captions-ready")) { $script:pausedAt = [DateTime]::Now }
-    if ($paused -and -not $script:stopping -and ($wantUpdate -or ([DateTime]::Now - $script:pausedAt).TotalMinutes -ge 1)) { Stop-Captions }
+    $starting = $engine -and -not (Test-Path -LiteralPath ".captions-ready")
+    if ($paused -and $starting) { $script:pausedAt = [DateTime]::Now }
+    if ($paused -and -not $starting -and -not $script:stopping -and ($wantUpdate -or ([DateTime]::Now - $script:pausedAt).TotalMinutes -ge 1)) { Stop-Captions }
     $busy = $open -or $engine -or $installing
     if ($autoUpdate.IsChecked -and ++$script:updateTicks % 86400 -eq 0) { Start-Update $false }
     if ($wantUpdate -and -not $busy -and -not $updating) { $script:applied = $latest; $script:updateNow = $false; Start-Update $true; $updating = $true }
