@@ -59,15 +59,16 @@ if (-not $first) {
 # published release file pinned in captions.ps1, and the README tells users about the Windows Security alert it raises
 # when ransomware protection is on.
 $amdIntel = $false
-# Best first. GB = peak GPU memory measured with bench/bench.sh (RTX 4060 Laptop; times are English on screen).
+# Best first. GB = peak GPU memory measured with bench/bench.sh (RTX 4060 Laptop; times are English on screen with the
+# Live line off).
 # CPU: no NVIDIA card (AMD, Intel, none), or no room on it. Whisper large-v3-turbo can't keep up with live audio on a
-# processor, Whisper small can (Ryzen 7 7840HS: English ~1.2 s, recognition errors 36% instead of 25%).
+# processor, Whisper small can (Ryzen 7 7840HS: English ~1.3 s, recognition errors 36% instead of 25%).
 $modes = [ordered]@{
     Accurate = @{ Profile = "accurate"; GB = 6.3; Text = "~1.5 s, polished but skips more fast speech" }
-    Balanced = @{ Profile = "balanced"; GB = 3.9; Text = "~0.6 s, good translation" }
-    Fast     = @{ Profile = "fast";     GB = 3.2; Text = "~1 s, a second model for Japanese-English (NLLB: non-commercial use only)" }
-    Lite     = @{ Profile = "lite";     GB = 2.7; Text = "~0.6 s, basic translation (NLLB: non-commercial use only)" }
-    CPU      = @{ Profile = "cpu";      GB = 0;   Text = "~1.2 s, misses more words (NLLB: non-commercial use only)" }
+    Balanced = @{ Profile = "balanced"; GB = 3.9; Text = "~1 s, good translation" }
+    Fast     = @{ Profile = "fast";     GB = 3.2; Text = "~1.4 s, a second model for Japanese-English (NLLB: non-commercial use only)" }
+    Lite     = @{ Profile = "lite";     GB = 2.7; Text = "~0.8 s, basic translation (NLLB: non-commercial use only)" }
+    CPU      = @{ Profile = "cpu";      GB = 0;   Text = "~1.3 s, misses more words (NLLB: non-commercial use only)" }
     # last, so Pick-Mode's memory loop stops at CPU first: only picked without a usable NVIDIA card
     "AMD/Intel" = @{ Profile = "vulkan"; GB = 0; Text = "Whisper large-v3-turbo on the graphics card (NLLB: non-commercial use only)" }
 }
@@ -254,11 +255,11 @@ function Start-Captions($m, $gpu) {
     $script:running = $m
     $script:full = 0  # a count left from the last run must not cut this one's three checks short
     Save-Settings
-    # the languages, and the engine's drafts (realtime). On the GPU they always run: a finished line that matches the
-    # last draft reuses its translation (bench: English ~0.45 s sooner), and the Live line switch only shows or hides
-    # them (the plugin reads it from app-settings.json). CPU and AMD/Intel: drafts only with the switch on (they share
-    # the cores or the small GPU with the finished line; without them, the plugin starts it early). The engine isn't
-    # running here, so the profile is safe to edit
+    # the languages, and the engine's drafts (realtime). On the GPU they always run: a finished line with a recent
+    # draft's exact words reuses its translation (Balanced, bench: 4 lines in 10, each ~0.4 s sooner), and the Live line
+    # switch only shows or hides them (the plugin reads it from app-settings.json). CPU and AMD/Intel: drafts only with
+    # the switch on (they share the cores or the small GPU with the finished line; without them, the plugin starts it
+    # early). The engine isn't running here, so the profile is safe to edit
     $to = $languages[(Caption-Language)]
     # spoken Auto: Whisper detects each line's language and the plugin translates from it; src_lang only has to
     # differ from the captions' language, so the plugin loads its translator

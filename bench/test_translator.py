@@ -262,6 +262,33 @@ t.submit(5, "C", True, JA)                                              # nothin
 wait(lambda: 4 in finals and 5 in finals)
 assert finals == {2: "T:A", 4: "T:B", 5: "T:C"}, finals
 assert t.calls == ["A", "B", "C"], t.calls
+
+
+class Heard(Stub):  # spoken "Auto": the same text drafted as Japanese and finished as Korean isn't the same line
+    order, started, korean = [], threading.Event(), threading.Event()
+
+    def _fast_translate(self, text, src):
+        self.started.set()
+        if src == JA:
+            self.korean.wait(2)  # the Korean line must not wait for this one
+        self.order.append(src)
+        if src != JA:
+            self.korean.set()
+        return src + ": " + text
+
+
+got = {}
+h = Heard(got.__setitem__, got.__setitem__, None, upgrade=False)
+h.submit(1, "OK", False, JA); h.started.wait(5); h.submit(2, "OK", True, "kor_Hang")
+wait(lambda: len(got) == 2)
+assert got[2] == "kor_Hang: OK" and h.order == ["kor_Hang", JA], f"it waited for the other language's draft: {got}, {h.order}"
+h.submit(3, "OK", True, "kor_Hang"); h.submit(4, "OK", True, JA)          # the draft is done: only its own language reuses it
+wait(lambda: len(got) == 4)
+assert (got[3], got[4], len(h.order)) == ("kor_Hang: OK", "jpn_Jpan: OK", 3), f"a draft reused in another language: {got}, {h.order}"
+h.submit(5, "OK", False, JA)                                              # a draft that goes back to an earlier wording
+wait(lambda: 5 in got)
+assert (got[5], len(h.order)) == ("jpn_Jpan: OK", 3), f"an earlier draft translated again: {got}, {h.order}"
+
 gpath = os.path.join(os.environ.get("TEMP", "."), "wt-test-glossary.txt")
 with open(gpath, "w", encoding="utf-8") as f:
     f.write("# a comment\nクロニー = Kronii\nスパチャ = スーパーチャット\nAWS = Amazon Web Services\ncooper netties = Kubernetes\n")

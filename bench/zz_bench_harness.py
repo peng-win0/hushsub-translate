@@ -54,6 +54,8 @@ def install():
     print(f"bench: runner {cls.init.__globals__['RUNNER_EXE']}, window {cls.init.__globals__['RUNNER_AUDIO_CTX']}")
     tp = re.search(r"TPAUSE(\d\d)", run)
     TEXT_PAUSE["low"] = float(f"0.{tp[1]}") if tp else 0.0
+    if "HIDE" in run:  # the app's Live line off: drafts are translated but not shown
+        cls.cc_live = False
     if "NODRTR" in run:  # drafts are not translated (no English live line): does translating them delay finals?
         orig_sub = cls._submit_translation
         cls._submit_translation = lambda self, text, is_final, *a, **k: orig_sub(self, text, is_final, *a, **k) if is_final else None

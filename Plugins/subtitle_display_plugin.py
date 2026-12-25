@@ -938,8 +938,8 @@ class PluginTranslator:
         self.upgrades = deque()  # (seq, fast_text, text, src) finals waiting for the good pass
         self.showing = False  # a thread took lines off self.upgrades and hasn't shown them yet: no other shows a later one
         self.spoken = None  # spoken "Auto": the language Whisper heard last (else the profile's src_lang)
-        self.recent = {}  # source -> translation of the last few drafts; ~half of finals equal the last draft
-        self.inflight = None  # source text the draft worker is translating right now
+        self.recent = {}  # (text, src) -> translation of the last few drafts; ~half of finals equal the last draft
+        self.inflight = None  # the (text, src) the draft worker is translating right now
         self.fast = None  # NLLB (tokenizer, translator)
         self.gpu = None  # LFM2 on an AMD or Intel GPU (LlamaRunner), with fast_model lfm2_vulkan, once it is ready
         self.gpu_start = None  # the thread that starts it
@@ -1169,10 +1169,10 @@ class PluginTranslator:
             final = take_finals and bool(self.finals)
             seq, text, src = self.finals.popleft() if final else self.draft
             if not final:
-                self.draft, self.inflight = None, text
-            while final and self.inflight == text:
+                self.draft, self.inflight = None, (text, src)
+            while final and self.inflight == (text, src):
                 self.cv.wait()  # the draft worker is translating this exact text: reuse it, don't run it twice
-            out = self.recent.get(text) if final else None
+            out = self.recent.get((text, src))  # a draft too: Whisper often goes back to an earlier wording
         if out is None:
             try:
                 started = time.time()
@@ -1183,7 +1183,7 @@ class PluginTranslator:
         if not final:
             with self.cv:
                 if out:
-                    self.recent[text] = out
+                    self.recent[text, src] = out
                     if len(self.recent) > 4:
                         del self.recent[next(iter(self.recent))]
                 self.inflight = None
@@ -1289,8 +1289,8 @@ class SubtitleDisplayPlugin(Plugins.Base):
     close_requested = None
 
     current_intermediate_transcription = None
-    # The app's Live line switch. Off, drafts still run but stay hidden: a finished line that matches the last
-    # draft reuses its translation, so its English shows ~0.45 s sooner than with no drafts (bench).
+    # The app's Live line switch. Off, drafts still run but stay hidden: a finished line with a recent draft's
+    # exact words reuses its translation (Balanced, bench: 4 lines in 10, each ~0.4 s sooner).
     cc_live = True
 
     transcription_keep_last = True
@@ -2101,6 +2101,8 @@ class SubtitleDisplayPlugin(Plugins.Base):
                 cjk = ord(text.rstrip()[-1]) >= 0x2E80
                 if not cjk or self._whisper_on_gpu():
                     agreed = max(agreed, agreed_start(text, text, 3 if cjk else 1), key=len)
+                if not self.cc_live:  # hidden: only there for the finished line, which reuses a draft with its exact text
+                    agreed = str(result_obj.get("text") or "")
                 drafts[source] = (text, agreed or shown)
                 if not agreed or agreed == shown:
                     return
