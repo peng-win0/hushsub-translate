@@ -9,6 +9,43 @@ spec = importlib.util.spec_from_file_location("sdp", path)
 sdp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdp)
 
+# NLLB drops sentences when a line has several: each goes in as its own, in one batch, and comes back in order. No cut in a
+# quote, before what says it was one (と言いました), after a title, "U.S." or the 3. of a date, before a small letter,
+# nor one that leaves a few letters alone (NLLB makes things up for those)
+for line in ("今日は天気がいいですね。|散歩に行きませんか？|公園で待っています！", "とても楽しかった!|また行きたいです", "すごいですね!?|また行きたいです",
+             "もう帰りましょう。|　明日も早いです。", "はい。今日は天気がいいですね。", "今日は天気がいいですね。はい。", "楽しかったです（本当に。）また行きたいです。",
+             "彼は「もう帰ろう。早くしよう。」と言いました。|私も帰りました。", "彼は『もう帰ろう。早くしよう。』と言いました。", "そうですか", "",
+             "どうしたん?って言って、笑いました。", "頑張りましょう！と言いました。", "とても楽しかった!|ところで明日は何をしますか？",
+             "他说：“我们现在走吧。”然后他就离开了。", '친구가 "어디 가세요?"라고 물었어요.',
+             "We work for the U.S. Army in Japan.| It is a good place.", "We thank Dr. Smith for this.", "It costs 3.50 now.",
+             "Das Treffen ist am 3. Oktober in Berlin.", "They won the match 3-1.| First we eat lunch.",
+             "Die Dra. López war auf dem Mt. Fuji, Nr. 5 und No. 1 hier.", "I think... we should go home now.",
+             "That was fun!| Shall we go again?| I would like that…| Really."):  # | is where it is cut
+    got = "|".join(sdp.sentences(line.replace("|", "")))
+    assert got == re.sub(r"\|\s", "|", line), f"sentences: {got}, not {line}"
+batches = []
+
+
+class Words:  # NLLB's tokenizer, one token per text
+    encode = staticmethod(lambda text: [text])
+    convert_ids_to_tokens = convert_tokens_to_ids = staticmethod(list)
+    decode = staticmethod(lambda ids, skip_special_tokens: "".join(ids) + " ")
+
+
+class Batch:  # NLLB in CTranslate2: the target language token, then the translation
+    def translate_batch(self, lines, target_prefix, **kw):
+        batches.append(lines)
+        return [types.SimpleNamespace(hypotheses=[[trg, f"[{line[0]}]"]]) for line, (trg,) in zip(lines, target_prefix)]
+
+
+p = sdp.PluginTranslator.__new__(sdp.PluginTranslator)
+p.milmmt = p.gpu = None
+p.fast = Words(), Batch()
+p._languages = lambda: ("jpn_Jpan", "eng_Latn")
+got = p._fast_translate("今日は天気がいいですね。散歩に行きませんか？", "jpn_Jpan")
+assert got == "[今日は天気がいいですね。] [散歩に行きませんか？]", f"a line of two sentences became {got}"
+assert len(batches) == 1, f"two sentences took {len(batches)} runs"
+
 # LFM2's download: a file that doesn't match its pinned SHA-256 stops the load and is set aside, so the next start
 # downloads it again. The real loader runs, with stand-ins for torch, transformers and the downloader.
 assert len(sdp.LFM2_SHA256) == 7 and all(re.fullmatch("[0-9a-f]{64}", s) for s in sdp.LFM2_SHA256.values()), \

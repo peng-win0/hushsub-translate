@@ -98,7 +98,7 @@ class Tok:  # NLLB's tokenizer as _fast_translate uses it, one token per text
 
 class Tr:  # NLLB in CTranslate2: the target language token, then the translation
     def translate_batch(self, batch, target_prefix, **kw):
-        return [types.SimpleNamespace(hypotheses=[[target_prefix[0][0], f"nllb:{batch[0][0]}"]])]
+        return [types.SimpleNamespace(hypotheses=[[trg, f"nllb:{line[0]}"]]) for line, (trg,) in zip(batch, target_prefix)]
 
 
 sdp.PluginTranslator._load_fast = lambda self: (Tok(), Tr())
