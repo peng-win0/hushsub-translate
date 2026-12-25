@@ -1,16 +1,16 @@
 # Offline check: the app finds the right NVIDIA GPU, picks a mode for it (CPU without one, AMD/Intel when that mode is
-# on), maps default browsers, and picks the captions language from Windows'. Loads those functions from CaptionsApp.ps1
+# on), maps default browsers, finds the open one, and picks the captions language from Windows'. Loads those functions from CaptionsApp.ps1
 # with nvidia-smi, the registry and Windows' adapter list faked (nothing else runs).
 # Also captions.ps1's device lookup, how it points the profile at the audio, its downloads (local files only), and when
 # it stops restarting an engine that keeps crashing.
 # usage: powershell -File bench/test_compat.ps1
 $ast = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\CaptionsApp.ps1", [ref]$null, [ref]$null)
-foreach ($name in "Get-Gpu", "Other-Gpu", "Gpu-Problem", "Pick-Mode", "Check-Auto", "Whisper-Precision", "Default-Browser", "Caption-Language") {
+foreach ($name in "Get-Gpu", "Other-Gpu", "Gpu-Problem", "Pick-Mode", "Check-Auto", "Whisper-Precision", "Default-Browser", "Resolve-Browser", "Caption-Language") {
     $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     Invoke-Expression $fn.Extent.Text
 }
 foreach ($s in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and
-                                     "$($n.Left)" -in '$languages', '$modes', '$autoPercent', '$headroomGB', '$slowMs', '$amdIntel' }, $true)) {
+                                     "$($n.Left)" -in '$languages', '$modes', '$autoPercent', '$headroomGB', '$slowMs', '$amdIntel', '$browsers' }, $true)) {
     Set-Variable "$($s.Left)".TrimStart('$') (Invoke-Expression $s.Right.Extent.Text)
 }
 function Fail($what) { "FAIL: $what"; exit 1 }
@@ -97,6 +97,16 @@ foreach ($case in @(@($null, "msedge"), @("MSEdgeHTM", "msedge"), @("ChromeHTML"
     $script:progId = $case[0]
     if ((Default-Browser) -ne $case[1]) { Fail "browser $($case[0]): $(Default-Browser)" }
 }
+# Auto listens to the one browser that is open. Edge's background processes have no window; of an open browser's
+# processes, one has
+function Get-Process($Name, $ErrorAction) { foreach ($h in $script:windows[$Name]) { [pscustomobject]@{ MainWindowHandle = [IntPtr]$h } } }
+$script:progId, $script:browser = "FirefoxURL-1", "auto"
+foreach ($case in @(@{ chrome = 0, 7, 0; msedge = 0, 0 }, "chrome"), @(@{ chrome = 0, 7; msedge = 8 }, "firefox"),
+                  @(@{ msedge = 0, 0 }, "firefox"), @(@{}, "firefox"), @(@{ msedge = 8 }, "msedge")) {
+    $script:windows = $case[0]
+    if ((Resolve-Browser) -ne $case[1]) { Fail "open browser: $(Resolve-Browser), not $($case[1])" }
+}
+Remove-Item Function:\Get-Process
 "browsers ok"
 
 $script:captionLang = "Auto"
@@ -372,6 +382,52 @@ if ($script:did -ne "stop install") { Fail "Install pressed under an open consol
 Pop-Location
 Remove-Item -LiteralPath $work -Recurse -Force
 "status ok"
+
+# Shortcuts: the app's own lines, on folders in %TEMP% (never the real Desktop, Start menu or taskbar). A Desktop that is
+# gone, or a shortcut that can't be saved, must not keep the app from opening
+$all = $ast.EndBlock.Statements
+$from = $all | Where-Object { $_.Extent.Text -like '$desktop, *' }
+$to = $all | Where-Object { $_.Extent.Text -like 'try {*-not $saved *' }
+if (-not $from -or -not $to) { Fail "CaptionsApp.ps1 changed, update this test: no shortcuts" }
+$code = [IO.File]::ReadAllText("$PSScriptRoot\..\CaptionsApp.ps1").Substring($from.Extent.StartOffset, $to.Extent.EndOffset - $from.Extent.StartOffset)
+$code = $code -replace '\[Environment\]::', '[Links]::' -replace '\$PSScriptRoot', '$place'
+$place = Join-Path ([IO.Path]::GetTempPath()) "wt-links-$PID"
+$exePath, $appIcon, $saved = "$place\Hushsub Translate.exe", "$place\app\icon.ico", $null
+class Links {  # as Windows does: no path for a folder that isn't there, unless told not to look
+    static [hashtable] $Folders
+    static [string] GetFolderPath([string]$name) { $p = [Links]::Folders[$name]; if (Test-Path -LiteralPath $p) { return $p }; return "" }
+    static [string] GetFolderPath([string]$name, [string]$option) { if ($option -eq "DoNotVerify") { return [Links]::Folders[$name] }; return [Links]::GetFolderPath($name) }
+}
+function Note-Error($err) { $script:noted = "$err" }
+$appData = $env:APPDATA
+$shell = New-Object -ComObject WScript.Shell
+$noDrive = "QXZWVUT".ToCharArray() | Where-Object { -not (Test-Path -LiteralPath "${_}:\") } | Select-Object -First 1
+foreach ($case in "no Desktop drive", "Desktop blocked", "Start menu blocked", "all fine") {
+    Remove-Item -LiteralPath $place -Recurse -Force -ErrorAction SilentlyContinue
+    $null = New-Item -ItemType Directory "$place\Desktop", "$place\Programs", "$place\appdata"
+    $env:APPDATA = "$place\appdata"
+    [Links]::Folders = $folders = @{ Desktop = "$place\Desktop"; Programs = "$place\Programs" }
+    $script:noted = $null
+    if ($case -eq "no Desktop drive") { $folders.Desktop = "${noDrive}:\Desktop" }
+    else {  # the shortcut of an old version, which becomes today's
+        $s = $shell.CreateShortcut("$place\Desktop\Live Captions.lnk")
+        $s.TargetPath, $s.Arguments = "$env:WINDIR\System32\conhost.exe", "`"$place\CaptionsApp.ps1`""
+        $s.Save()
+    }
+    # a folder with the shortcut's name: saving it fails
+    if ($case -eq "Desktop blocked") { $null = New-Item -ItemType Directory "$place\Desktop\Hushsub Translate.lnk" }
+    if ($case -eq "Start menu blocked") { Remove-Item -LiteralPath "$place\Programs" }
+    Remove-Variable oldExe, lnkPath, startPath -ErrorAction SilentlyContinue  # the app opens anew each time
+    $ended = try { Invoke-Expression $code; $null } catch { "$_" }
+    $env:APPDATA = $appData
+    if ($ended) { Fail "shortcuts, ${case}: the app ends: $ended" }
+    if ($lnkPath -ne "$($folders.Desktop)\Hushsub Translate.lnk") { Fail "shortcuts, ${case}: the Desktop one is $lnkPath" }
+    $want = switch ($case) { "no Desktop drive" { $true, $false, $false } "Desktop blocked" { $true, $true, $true } "Start menu blocked" { $false, $false, $true } "all fine" { $true, $false, $false } }
+    $got = (Test-Path -LiteralPath "$place\Programs\Hushsub Translate.lnk"), (Test-Path -LiteralPath "$place\Desktop\Live Captions.lnk"), [bool]$script:noted
+    if ("$got" -ne "$want") { Fail "shortcuts, ${case}: in Start, old one left, error noted: $got, not $want ($script:noted)" }
+}
+Remove-Item -LiteralPath $place -Recurse -Force
+"shortcuts ok"
 
 # The README's privacy promise, in every mode's profile: the engine's websocket and OSC servers off (no open network
 # port: checked live with netstat, the engine has no socket), and nothing saved (no transcript file, no audio). Each

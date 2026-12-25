@@ -40,6 +40,10 @@ if ($hash -ne $sha256) {
     Remove-Item -LiteralPath $zip
     throw "The download was damaged and has been deleted."
 }
+if (Test-Path -LiteralPath "audioWhisper\audioWhisper.exe") {  # back while this downloaded (allowed in the antivirus): keep that one
+    foreach ($f in $zip, ".install-step") { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
+    return
+}
 Set-Content -LiteralPath ".install-step" -Value "unpack"
 # An audioWhisper\ that lost its program would keep the new one from moving in; its toolchain\ may have lost files too.
 # Before unpacking: the new files need the room these take (8.8 GB)

@@ -60,6 +60,18 @@ $left = Here ".install"
 $err = Install "good.zip" "nowhere.zip"
 Check ($err -like "Download failed*" -and $left -and -not (Here ".install")) "a half-unpacked engine goes before the download ($err)"
 
+# the program comes back while the download runs (allowed in the antivirus): that engine stays as it is
+Broken-Home
+$err = & {
+    function Get-FileHash($Path, $LiteralPath, $Algorithm) {  # -LiteralPath: install.ps1's own call, after the download
+        if ($LiteralPath) { Set-Content -LiteralPath "$app\audioWhisper\audioWhisper.exe" "allowed" }
+        Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath "$Path$LiteralPath"
+    }
+    Install "good.zip" "good.zip"
+}
+Check (-not $err -and (Here "audioWhisper\old.dll") -and (Get-Content -LiteralPath "$app\audioWhisper\audioWhisper.exe") -eq "allowed") "a program that comes back during the download is kept ($err)"
+Check (-not ((Here "engine-download.zip") -or (Here ".install") -or (Here ".install-step"))) "...and the download isn't"
+
 # a file that can't be moved (held by an antivirus): the program isn't in place yet, so Install runs again
 Broken-Home
 $err = & {

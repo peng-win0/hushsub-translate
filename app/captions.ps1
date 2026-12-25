@@ -128,7 +128,7 @@ function Save-Log {
         $script:readyAt = Get-Date
         Set-Content -LiteralPath ".captions-ready" -Value ""  # the app: "On" (until then "Starting": the engine loads for ~1 min)
     }
-    # Accurate and Balanced: the app says that the captions come from the small translator
+    # Accurate and Balanced: the app says that their own translator didn't load
     if ($run -match "MiLMMT(-4B)? translator unavailable") { Set-Content -LiteralPath ".captions-fallback" -Value "" }
     $t = Hide-Said ((@($t -split "`r`n") -notmatch $noise) -join "`r`n")
     try { [IO.File]::WriteAllText("$top\.captions-log", $t) } catch {}  # UTF-8; the app may be reading it: next second

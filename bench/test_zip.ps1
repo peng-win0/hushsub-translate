@@ -67,6 +67,14 @@ Open-Zip
 if ([Dialog]::Asked.Count -ne 1 -or [Dialog]::Asked[0] -notlike "Extract the ZIP first*") { Fail "incomplete copy: $([Dialog]::Asked)" }
 if (Test-Path -LiteralPath $target) { Fail "installed an incomplete copy" }
 "incomplete ok"
+
+# only the .bat was unpacked (7-Zip and others, when it is opened inside the ZIP): it says so instead of closing without a word
+$alone = "$t\7zO (1)"
+$null = New-Item -ItemType Directory $alone
+Copy-Item -LiteralPath "$app\Hushsub Translate.bat" $alone
+$said = "" | & "$alone\Hushsub Translate.bat"
+if ($LASTEXITCODE -ne 1 -or "$said" -notlike "*Extract the ZIP first*") { Fail "the .bat alone: exit $LASTEXITCODE, said '$said'" }
+"bat alone ok"
 Set-Location $app
 Remove-Item -LiteralPath $t -Recurse -Force
 "zip ok"

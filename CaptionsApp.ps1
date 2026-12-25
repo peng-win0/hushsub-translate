@@ -336,9 +336,11 @@ function Default-Browser {
 $script:browser = if ($saved -and $browsers.Contains("$($saved.browser)")) { "$($saved.browser)" } else { "auto" }
 $script:app = $null  # the browser the running captions listen to
 function Resolve-Browser {
-    # Auto: the one browser that is running, else (none or several) the default browser
+    # Auto: the one browser that is open, else (none or several) the default browser. Open = it has a window, also a
+    # minimized one: Edge and Chrome keep running in the background without any
     if ($script:browser -ne "auto") { return $script:browser }
-    $running = @($browsers.Keys | Where-Object { $_ -in "brave", "chrome", "msedge", "firefox", "opera", "vivaldi" -and (Get-Process -Name $_ -ErrorAction SilentlyContinue) })
+    $running = @($browsers.Keys | Where-Object { $_ -in "brave", "chrome", "msedge", "firefox", "opera", "vivaldi" -and
+        (Get-Process -Name $_ -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }) })
     if ($running.Count -eq 1) { $running[0] } else { Default-Browser }
 }
 function Caption-Language {
@@ -1383,10 +1385,13 @@ function Build-Exe {
         if (-not (Test-Path -LiteralPath $exePath) -and (Test-Path -LiteralPath $old)) { Move-Item -LiteralPath $old $exePath }
     }
 }
+# an error the app carries on after: the newest one, for a bug report
+function Note-Error($err) { Set-Content -LiteralPath ".app-error.txt" -Value "$(Get-Date -Format s) $err" -ErrorAction SilentlyContinue }
 try { Build-Exe } catch {}  # without it the shortcuts open the script as before
-$desktop = [Environment]::GetFolderPath("Desktop")
-$lnkPath = Join-Path $desktop "Hushsub Translate.lnk"
-$startPath = Join-Path ([Environment]::GetFolderPath("Programs")) "Hushsub Translate.lnk"  # Start menu: search, pin to Start or taskbar
+# the paths also when the folder is missing (a Desktop on a drive or in a OneDrive that is gone): Join-Path would stop the app
+$desktop, $programs = "Desktop", "Programs" | ForEach-Object { [Environment]::GetFolderPath($_, "DoNotVerify") }
+$lnkPath = "$desktop\Hushsub Translate.lnk"
+$startPath = "$programs\Hushsub Translate.lnk"  # Start menu: search, pin to Start or taskbar
 function Save-Shortcut($s) {
     if (Test-Path -LiteralPath $exePath) { $s.TargetPath = $exePath; $s.Arguments = "" }
     else {
@@ -1401,36 +1406,40 @@ function Save-Shortcut($s) {
     $s.IconLocation = if (Test-Path -LiteralPath $exePath) { ",0" } else { "$appIcon,0" }
     $s.Save()
 }
-# this app's shortcut from before 1.3.0 is Live Captions.lnk (before 1.2.3 it also opened a PowerShell window)
-$oldLnkPath = Join-Path $desktop "Live Captions.lnk"
-if ((Test-Path -LiteralPath $oldLnkPath) -and "$((New-Object -ComObject WScript.Shell).CreateShortcut($oldLnkPath).Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1")) {
-    Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
-    Remove-Item -LiteralPath $oldLnkPath -ErrorAction SilentlyContinue
-}
-# shortcuts from before 1.4.6 open the script: now the .exe. Ones from before 1.5.1 point at app.ico, blank once the
-# folder moved: now the .exe's icon. One whose app is gone (the folder was moved or renamed) opens this copy.
-$pinned = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Hushsub Translate.lnk"
-foreach ($p in $lnkPath, $startPath, $pinned) {
-    $s = if (Test-Path -LiteralPath $p) { (New-Object -ComObject WScript.Shell).CreateShortcut($p) }
-    if (-not $s -or -not (Test-Path -LiteralPath $exePath)) { continue }
-    $gone = -not $s.TargetPath -or -not (Test-Path -LiteralPath $s.TargetPath)
-    if ($gone -or "$($s.Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1") -or ($s.TargetPath -eq $exePath -and $s.IconLocation -ne ",0")) { Save-Shortcut $s }
-}
-# the app was Private Captions before 1.5.0: its shortcuts become Hushsub Translate.lnk, a taskbar pin opens Hushsub Translate.exe,
-# and the old .exe goes (while it still runs, at the next start). Only this folder's: never another copy's.
 $oldExe = Join-Path $PSScriptRoot "Private Captions.exe"
-$pinPath = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Private Captions.lnk"
-foreach ($p in (Join-Path $desktop "Private Captions.lnk"), (Join-Path (Split-Path $startPath) "Private Captions.lnk"), $pinPath) {
-    if (-not (Test-Path -LiteralPath $p)) { continue }
-    $s = (New-Object -ComObject WScript.Shell).CreateShortcut($p)
-    if ($s.TargetPath -ne $oldExe -and -not "$($s.Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1")) { continue }
-    if ($p -eq $pinPath) { Save-Shortcut $s; continue }  # renaming a pin's file would unpin it
-    Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path (Split-Path $p) "Hushsub Translate.lnk"))
-    Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue
-}
+try {  # one that can't be read or saved (blocked by Windows' ransomware protection) doesn't keep the app from opening
+    # this app's shortcut from before 1.3.0 is Live Captions.lnk (before 1.2.3 it also opened a PowerShell window)
+    $oldLnkPath = "$desktop\Live Captions.lnk"
+    if ((Test-Path -LiteralPath $oldLnkPath) -and "$((New-Object -ComObject WScript.Shell).CreateShortcut($oldLnkPath).Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1")) {
+        Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
+        Remove-Item -LiteralPath $oldLnkPath -ErrorAction SilentlyContinue
+    }
+    # shortcuts from before 1.4.6 open the script: now the .exe. Ones from before 1.5.1 point at app.ico, blank once the
+    # folder moved: now the .exe's icon. One whose app is gone (the folder was moved or renamed) opens this copy.
+    $pinned = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Hushsub Translate.lnk"
+    foreach ($p in $lnkPath, $startPath, $pinned) {
+        $s = if (Test-Path -LiteralPath $p) { (New-Object -ComObject WScript.Shell).CreateShortcut($p) }
+        if (-not $s -or -not (Test-Path -LiteralPath $exePath)) { continue }
+        $gone = -not $s.TargetPath -or -not (Test-Path -LiteralPath $s.TargetPath)
+        if ($gone -or "$($s.Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1") -or ($s.TargetPath -eq $exePath -and $s.IconLocation -ne ",0")) { Save-Shortcut $s }
+    }
+    # the app was Private Captions before 1.5.0: its shortcuts become Hushsub Translate.lnk, a taskbar pin opens Hushsub Translate.exe,
+    # and the old .exe goes (while it still runs, at the next start). Only this folder's: never another copy's.
+    $pinPath = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Private Captions.lnk"
+    foreach ($p in "$desktop\Private Captions.lnk", "$programs\Private Captions.lnk", $pinPath) {
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        $s = (New-Object -ComObject WScript.Shell).CreateShortcut($p)
+        if ($s.TargetPath -ne $oldExe -and -not "$($s.Arguments)".Contains("$PSScriptRoot\CaptionsApp.ps1")) { continue }
+        if ($p -eq $pinPath) { Save-Shortcut $s; continue }  # renaming a pin's file would unpin it
+        Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path (Split-Path $p) "Hushsub Translate.lnk"))
+        Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue
+    }
+} catch { Note-Error $_ }
 Remove-Item -LiteralPath $oldExe, (Join-Path $PSScriptRoot "Private Captions.old.exe") -ErrorAction SilentlyContinue
 # the first start: in Start search like any installed app (the desktop shortcut stays a choice)
-if (-not $saved -and -not (Test-Path -LiteralPath $startPath)) { Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut($startPath) }
+try {
+    if (-not $saved -and -not (Test-Path -LiteralPath $startPath)) { Save-Shortcut (New-Object -ComObject WScript.Shell).CreateShortcut($startPath) }
+} catch { Note-Error $_ }
 # About: what the app is built with, privacy and terms (following the settings), help, feedback
 $repo = "https://github.com/peng-win0/hushsub-translate"
 $codeFont = New-Object Windows.Media.FontFamily "Cascadia Mono, Consolas"
@@ -1710,7 +1719,7 @@ $tick = {
         elseif ($dl.Count -eq 3) { "Busy", "Downloading the $($dl[0])", ("{0:0.0} of {1:0.0} GB.{2}" -f ($have / 1GB), ($total / 1GB), $speed) }
         elseif ($dl) { "Busy", "Preparing the $($dl[0])", "A minute or two..." }
         elseif ($paused -or $script:stopping) { "Off", "Off", $off }  # the engine waits paused, or closes in the background
-        elseif ($open -and $engine -and (Test-Path -LiteralPath ".captions-stats")) { "On", "On: $script:running", "Captions appear over the video.$(if (Test-Path -LiteralPath '.captions-fallback') { " $script:running's own translator didn't load, so the basic one translates (Show log says why)." }) $script:note" }
+        elseif ($open -and $engine -and (Test-Path -LiteralPath ".captions-stats")) { "On", "On: $script:running", "Captions appear over the video.$(if (Test-Path -LiteralPath '.captions-fallback') { " $script:running's own translator didn't load, so translations are basic or missing (Show log says why)." }) $script:note" }
         elseif ($open -and $engine -and -not (Test-Path -LiteralPath ".captions-ready")) { "Busy", "Starting", "Loading models: about a minute, longer the first time." }
         elseif ($open -and $engine) { "On", "On: $script:running", "Captions appear when someone speaks." }
         elseif ($failed) { "Bad", ("$(Get-Content -LiteralPath '.captions-failed' -ErrorAction SilentlyContinue)" -replace '^1?$', "The engine keeps crashing"), "See the log below. Press Stop, then Start." }
@@ -1758,8 +1767,7 @@ $tick = {
 }
 & $tick
 # An error in a handler must not close the window (WPF ends the app on one) or stop the timer (WPF schedules the next
-# tick only after this one returns): the newest one goes to .app-error.txt instead, and the app carries on.
-function Note-Error($err) { Set-Content -LiteralPath ".app-error.txt" -Value "$(Get-Date -Format s) $err" -ErrorAction SilentlyContinue }
+# tick only after this one returns): it is noted instead, and the app carries on.
 $win.Dispatcher.Add_UnhandledException({ param($s, $e) $e.Handled = $true; Note-Error $e.Exception.Message })
 $timer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromSeconds(1) }
 $timer.Add_Tick({ try { & $tick } catch { Note-Error $_ } })
