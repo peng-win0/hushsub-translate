@@ -19,6 +19,7 @@ import threading
 import queue
 import time
 import traceback
+import unicodedata
 from collections import Counter, deque
 
 # torch.hub asks github.com for the voice detector's default branch on each load, even with the model cached: a
@@ -357,22 +358,53 @@ def milmmt_prompt(src, trg, text):
         return f"Translate this from {s} to {t}:\n{s}: {text}\n{t}:"
 
 
+_STAYS = "ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶะาำๅະາຳ"  # small kana, Thai and Lao vowels: with the letter before
+_LEADS = "เแโใไເແໂໃໄ\N{KHMER SIGN COENG}\N{MYANMAR SIGN VIRAMA}"  # these belong to the letter after them
+
+
+def can_end(a, b):
+    """Whether a row may end between the letters a and b of one word: not before a mark or end punctuation, not after
+    an opening bracket, not between two plain ASCII characters (an English word, a number)."""
+    before = unicodedata.category(b)
+    return not (before[0] == "M" or before in ("Lm", "Pe", "Pf", "Po") or b in _STAYS
+                or unicodedata.category(a) in ("Pi", "Ps") or a in _LEADS or (a.isascii() and b.isascii()))
+
+
+def fit_pieces(word, width, measure):
+    """A word in pieces that fit in `width`: Japanese, Chinese and Thai write a whole sentence without a space."""
+    pieces = []
+    while len(word) > 1 and measure(word) > width:
+        lo, hi = 1, len(word) - 1
+        while lo < hi:  # the longest start that fits, or one letter
+            mid = (lo + hi + 1) // 2
+            if measure(word[:mid]) <= width:
+                lo = mid
+            else:
+                hi = mid - 1
+        cut = next((i for i in range(lo, lo // 2, -1) if can_end(word[i - 1], word[i])), lo)
+        pieces.append(word[:cut])
+        word = word[cut:]
+    return pieces + [word]
+
+
 def roll_up(finals, live, anchor, max_lines, width, measure):
     """YouTube live-caption roll-up: all text flows as one stream, lines fill up and scroll off the top.
-    Wrapping always restarts at `anchor` (final text, word index) = the first word of the top line, so lines
+    Wrapping always restarts at `anchor` (final text, where in it) = the first letter of the top line, so lines
     already on screen never re-wrap; the anchor only moves to a line start (scroll) or resets when its line
     expires. Returns (lines to show, new anchor)."""
     key, skip = anchor if anchor and anchor[0] in finals else (None, 0)
     start = finals.index(key) if key is not None else 0
-    words = [(w, i, j) for i in range(start, len(finals)) for j, w in enumerate(finals[i].split())
-             if i > start or j >= skip]
-    words += [(w, None, j) for j, w in enumerate((live or "").split())]
-    lines = []
-    for word in words:
-        if lines and measure(" ".join(w for w, _, _ in lines[-1] + [word])) <= width:
-            lines[-1].append(word)
-        else:
-            lines.append([word])
+    lines = []  # of words: (word, which final, or None: the live text, where in it the word starts)
+    for i, text in [*enumerate(finals)][start:] + [(None, live or "")]:
+        for m in re.finditer(r"\S+", text[skip:]):
+            word, at = m[0], skip + m.start()
+            if lines and measure(" ".join([w for w, _, _ in lines[-1]] + [word])) <= width:
+                lines[-1].append((word, i, at))
+                continue
+            for piece in fit_pieces(word, width, measure):
+                lines.append([(piece, i, at)])
+                at += len(piece)
+        skip = 0
     # scroll finished lines away; a line starting in the live text can't anchor (that text still changes)
     while len(lines) > max_lines and lines[1][0][1] is not None:
         lines.pop(0)
@@ -560,8 +592,10 @@ def load_glossary(path):
 _SENTENCE_END = re.compile(r"(?:(?<=[。！？])|(?<=[^\x00-\x7f][!?])|(?<=[^\x00-\x7f][!?]{2}))"
                            r"(?![。！？!?）)”’»\"\s]|って|と[言思聞い])"
                            r"|(?<=[。！？.!?…])\s+(?=\S)")
-# A point that ends no sentence: after one letter ("U.S.", "z.B."), a title, or a date's number ("3. Oktober", not "3-1.")
-_ABBREV = re.compile(r"\b(?:[^\W\d_]|(?<!-)\d{1,2}|No|Nr|Mt|Mrs?|Ms|Dra?|St|Sra?|Prof|Jr|vs)\.$")
+# A point that ends no sentence: after one letter ("U.S.", "z.B."), a title, or a date's number ("3. Oktober", not "3-1.").
+# Not "Gen.": a German sentence can end in it (a gene)
+_ABBREV = re.compile(r"\b(?:[^\W\d_]|(?<!-)\d{1,2}|No|Nr|Mt|Mrs?|Ms|Dra?|St|Sra?|Prof|Jr|vs|Capt|Sgt|Lt|Col|Gov|Rev)\.$")
+_NUMBER_NEXT = re.compile(r"\b(?:nr|ca|kl)\.$")  # only before a number ("kl. 8"): Vietnamese has sentences ending in "ca"
 SHORT_SENTENCE = 6  # letters; a shorter one ("はい。", "Yes.") stays with the next: alone, NLLB makes things up
 
 
@@ -572,7 +606,8 @@ def sentences(text):
         part = text[starts[-1]:end.start()].strip()
         quoting = any(part.count(a) > part.count(b) for a, b in ("「」", "『』"))
         small = text[end.end():end.end() + 1].islower()  # "I think... we should go": still the same sentence
-        if len(part) >= SHORT_SENTENCE and not (quoting or small or _ABBREV.search(part)):
+        numbered = text[end.end():end.end() + 1].isdigit() and _NUMBER_NEXT.search(part)
+        if len(part) >= SHORT_SENTENCE and not (quoting or small or numbered or _ABBREV.search(part)):
             starts.append(end.end())
     if len(starts) > 1 and len(text[starts[-1]:].strip()) < SHORT_SENTENCE:
         starts.pop()
@@ -1684,6 +1719,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
 
         families = set(tkfont.families(self.root))
         self.cc_font = tkfont.Font(self.root, family="Arial", size=font_size, weight="normal")
+        tk.Label(self.root, font=self.cc_font)  # never shown: Tk loads a font again for each measure if nothing uses it
         self.cc_hint_font = tkfont.Font(self.root, family="Arial", size=12, weight="normal")
         self.cc_back = None  # wrapped rows scrolled back from the newest; None: the live captions
         self.cc_back_at, self.cc_wheel, self.cc_home = 0, 0, (0, 0)

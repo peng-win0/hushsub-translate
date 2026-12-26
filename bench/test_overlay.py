@@ -168,6 +168,27 @@ def checks(_root=None, n=0):
     p.update_queue.put(([longer], ""))
     pump(root, 0.1)
     assert len(rows()) == 2 and longer.endswith(" ".join(rows())), rows()
+    # Japanese writes a sentence without spaces: its rows fit in the window with every letter on them, in any font size
+    japanese = ""
+    while p.cc_font.measure(japanese) < width * 1.6:
+        japanese += "今日はとても天気がいいので、"
+    fits = lambda: max(map(p.cc_font.measure, rows())) <= width
+    p.update_queue.put(([japanese], ""))
+    pump(root, 0.1)
+    assert len(rows()) == 2 and "".join(rows()) == japanese and fits(), f"no spaces: {rows()}"
+    write_style({"captionSize": "200"}, 1_100_000_000)
+    pump_until(root, lambda: p.cc_font.cget("size") == 40)
+    pump(root, 0.1)
+    assert len(rows()) == 2 and japanese.endswith("".join(rows())) and fits(), f"no spaces, a larger font: {rows()}"
+    write_style({}, 1_200_000_000)
+    pump_until(root, lambda: p.cc_font.cget("size") == 20)
+    pump(root, 0.1)
+    assert "".join(rows()) == japanese, f"no spaces, the font as before: {rows()}"
+    # Tk drops a font that nothing uses, and then each width it measures takes 0.6 ms instead of 0.04
+    p.update_queue.put(([], ""))
+    pump(root, 0.1)
+    held = [w for w in root.winfo_children() if w.winfo_class() == "Label" and w.cget("font") == str(p.cc_font)]
+    assert rows() == [] and held and not held[0].winfo_ismapped(), "nothing holds the captions' font on an empty screen"
     p.cc_live = True
     p.update_queue.put((["first caption line here"], ""))
     pump(root, 0.1)
