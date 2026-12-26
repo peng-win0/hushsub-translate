@@ -1075,6 +1075,7 @@ foreach ($b in $budgets) {
                  else { "{0:0.#} GB: {1}" -f ($gpu.Total * [double]$b / 100), $gives }
     $r = New-Object Windows.Controls.RadioButton -Property @{ Content = $(if ($b -eq "Auto") { "Auto" } else { "$b%" }); GroupName = "budget"
                                                               Tag = $b; Style = $win.Resources["Segment"]; IsChecked = ($b -eq $budget) }
+    [Windows.Automation.AutomationProperties]::SetName($r, "GPU use: $($r.Content)")
     $r.Add_Checked({ param($s)
         $script:budget = $s.Tag
         $budgetText.Text = $hints[$s.Tag]
@@ -1093,9 +1094,12 @@ if (-not $gpu) { $win.FindName("Budgets").Parent.Visibility = "Collapsed" }  # w
 
 function Add-Segments($name, $items, $selected, $onChecked) {
     # one segment per item into the panel $name: Tag = key, label = value
+    $row = if ($name -eq "Looks") { "Theme" } else { $styleOptions[$name].Label }
     foreach ($k in $items.Keys) {
         $r = New-Object Windows.Controls.RadioButton -Property @{ Content = $items[$k]; GroupName = $name; Tag = $k
                                                                   Style = $win.Resources["Segment"]; IsChecked = ("$k" -eq "$selected") }
+        # with its row, as a screen reader says it: "White" or "75%" is in several rows, and it doesn't read the panel's name
+        [Windows.Automation.AutomationProperties]::SetName($r, "${row}: $($items[$k])")
         $r.Add_Checked($onChecked)
         [void]$win.FindName($name).Children.Add($r)
     }
@@ -1159,17 +1163,22 @@ function Read-Words {
 $wordsBox.Text = @(Read-Words | Where-Object { $_.Trim() -and -not $_.TrimStart().StartsWith("#") }) -join "`r`n"
 function Word-Lines([string]$text) { @($text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 $script:savedWords = (Word-Lines $wordsBox.Text) -join "`n"  # closing the window asks before losing edits to it
+function Say-Note($text) {  # a screen reader says it: the focus stays on Save
+    $wordsNote.Text = $text
+    [Windows.Automation.AutomationProperties]::SetLiveSetting($wordsNote, "Polite")
+    [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($wordsNote).RaiseAutomationEvent("LiveRegionChanged")
+}
 function Save-Words([string]$text, [switch]$Force) {
     $lines = @(Word-Lines $text)
     $bad = @($lines | Where-Object { -not $_.StartsWith("#") -and $_ -notmatch '^[^=]*\S[^=]*=' })
-    if ($bad -and -not $Force) { $wordsNote.Text = "Needs heard = shown: $($bad[0])"; return }
+    if ($bad -and -not $Force) { Say-Note "Needs heard = shown: $($bad[0])"; return }
     $script:wordsLocked = $false
     $help = @(Read-Words | Where-Object { $_.TrimStart().StartsWith("#") })
-    if ($script:wordsUnread) { $wordsNote.Text = "Not saved: your saved words couldn't be read. Close this window and open it again."; return }
-    if ($script:wordsLocked) { $wordsNote.Text = "Not saved: another program has the file open. Try again."; return }
+    if ($script:wordsUnread) { Say-Note "Not saved: your saved words couldn't be read. Close this window and open it again."; return }
+    if ($script:wordsLocked) { Say-Note "Not saved: another program has the file open. Try again."; return }
     try { [IO.File]::WriteAllLines("$PSScriptRoot\app\glossary.txt", [string[]]($help + $lines)) }  # UTF-8 without BOM
-    catch { $wordsNote.Text = "Not saved: another program has the file open, or it is read-only. Try again."; return }
-    $wordsNote.Text = if ($lines) { "Saved." } else { "All deleted." }
+    catch { Say-Note "Not saved: another program has the file open, or it is read-only. Try again."; return }
+    Say-Note $(if ($lines) { "Saved." } else { "All deleted." })
     $script:savedWords = $lines -join "`n"
 }
 $win.FindName("WordsSave").Add_Click({ Save-Words $wordsBox.Text })
@@ -1203,12 +1212,11 @@ foreach ($k in $styleOptions.Keys) {
     [void]$styleRows.Children.Add((New-Object Windows.Controls.Border -Property @{ Style = $win.Resources["Segments"]; Margin = "0,6,0,0"; Child = $panel }))
     Add-Segments $k $styleOptions[$k].Items $script:style[$k] { param($s) $script:style[$s.Parent.Tag] = "$($s.Tag)"; Show-Style; Save-Settings }
     foreach ($r in $panel.Children) { $r.Padding = "12,0" }  # narrower chips: Font size and edge style fit one line
-    if ($k -like "*Color") {  # color rows: a swatch per color (fits one line), its name as tooltip and for screen readers
+    if ($k -like "*Color") {  # color rows: a swatch per color (fits one line), its name as tooltip
         foreach ($r in $panel.Children) {
             $swatch = New-Object Windows.Controls.Border -Property @{ Width = 18; Height = 18; CornerRadius = 9; BorderThickness = 1; Margin = "0,2,0,0"
                                                                     Background = [Windows.Media.BrushConverter]::new().ConvertFromString($colors[$r.Tag]) }
             $swatch.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, "T_Sub")
-            [Windows.Automation.AutomationProperties]::SetName($r, $r.Tag)
             # a tooltip opens outside the window, so it brings the theme along (or Windows draws it light)
             $r.ToolTip = New-Object Windows.Controls.ToolTip -Property @{ Content = $r.Tag; Resources = $win.Resources; Style = $win.Resources["Tip"] }
             $r.Content = $swatch
@@ -1336,7 +1344,7 @@ $button.Add_Click({
         $script:ceiling = $null; $script:note = ""; $script:restart = $true
         if (-not $script:stopping) { Stop-Captions }
     }
-    elseif (Engine-Running) { $null = Ask "Another caption engine (audioWhisper) is already running. Close it first." "OK" }
+    elseif (Engine-Running) { $null = Ask "Another caption engine (audioWhisper) is already running, maybe for another Windows user. Close it first." "OK" }
     else { $script:ceiling = $null; $script:note = ""; Start-Best }
 })
 $deleteButton.Add_Click({
@@ -1653,17 +1661,26 @@ function Set-Status($title, $text) {  # a screen reader says each new status onc
     [Windows.Automation.AutomationProperties]::SetLiveSetting($statusTitle, "Polite")
     if ($new) { [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($statusTitle).RaiseAutomationEvent("LiveRegionChanged") }
 }
+function Show-Words {  # Your words and the note under them
+    if ($helpTab.Visibility -eq "Visible") { Show-Help $false }  # only then: it also shows the App page and scrolls to Help
+    $win.FindName("CaptionTabButton").IsChecked = $true
+    $win.Content.UpdateLayout(); $wordsNote.BringIntoView()
+}
 $tick = {
     $installing = $script:installer -and -not $script:installer.HasExited
     $updating = $script:updater -and -not $script:updater.HasExited
-    if ($script:updater -and -not $updating -and (Test-Path -LiteralPath ".update-done")) {
+    # not under running captions (or ones about to start again) or an install: a window that stayed open for its words (below) can get here at any check
+    if ($script:updater -and -not $updating -and -not $installing -and -not $script:restart -and -not (Ours-Open) -and (Test-Path -LiteralPath ".update-done")) {
         # a new version is installed: reopen this window from the new files (it shows "Updated to ...")
         $script:updater = $null  # once: if anything below fails, not a new window every second
         # unsaved words are saved first, as they are, even a line still missing its "=" (the plugin skips it, the box
         # shows it again): no question, nobody may be there. Unedited, the file stays as it is: it may have been edited
         # in Notepad, or the update added lines to it
         if (((Word-Lines $wordsBox.Text) -join "`n") -ne $script:savedWords) { try { Save-Words $wordsBox.Text -Force } catch { Note-Error $_ } }
-        $script:savedWords = (Word-Lines $wordsBox.Text) -join "`n"
+        if (((Word-Lines $wordsBox.Text) -join "`n") -ne $script:savedWords) {  # the file is held: the words are only here
+            Show-Words
+            return
+        }
         if (Test-Path -LiteralPath $exePath) { Start-Process -FilePath $exePath }
         else { Start-Process "$env:WINDIR\System32\conhost.exe" -ArgumentList "--headless `"$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\CaptionsApp.ps1`"" }  # as the shortcut: no PowerShell window
         $win.Close()
@@ -1673,7 +1690,10 @@ $tick = {
     $open, $engine = (Ours-Open), (Engine-Running)
     if ($script:stopping -eq "asked" -and $open) { Stop-Captions }
     # stopped once the engine has exited (it frees the GPU a few seconds after its console); not ours: give up after 30 s
-    if ($script:stopping -and -not $open -and (-not $engine -or ([DateTime]::Now - $script:stopAt).TotalSeconds -gt 30)) { $script:stopping = $null }
+    if ($script:stopping -and -not $open -and (-not $engine -or ([DateTime]::Now - $script:stopAt).TotalSeconds -gt 30)) {
+        if ($engine) { $script:restart = $false }  # a Start that waited for it would say Starting for as long as it runs
+        $script:stopping = $null
+    }
     # new budget / step down: start again only after the old engine has released the GPU (then free memory is right)
     if ($script:restart -and -not $open -and -not $engine) { $script:restart = $false; Start-Best; $open = Ours-Open }
     # Install done: on to the first captions (their models download now), no second press and wait. The same when the
@@ -1708,7 +1728,7 @@ $tick = {
     $script:failShown = $failed
     $modelBox.IsEnabled = -not ($open -or $engine)
     if ($appTab.Visibility -eq "Visible" -and ++$script:modelTicks % 5 -eq 0) { Refresh-Models }  # growing while a mode downloads them; only shown on App
-    $pick = if ($open -and $script:app) { $script:app } else { $script:browser }
+    $pick = if ($on -and $script:app) { $script:app } else { $script:browser }
     $name = if ($pick -eq "auto") { "your browser" } else { $browsers[$pick] }
     $where = if ($pick -eq "system") { "on this PC" } else { "in $name" }
     $step = "$(Get-Content -LiteralPath '.install-step' -ErrorAction SilentlyContinue)"
@@ -1803,6 +1823,10 @@ $tick = {
     # Update now: also while the engine only waits paused (the press closes it); not twice, and not under running captions
     $updateButton.IsEnabled = -not $updating -and -not ($newer -and ($script:updateNow -or ($busy -and -not $paused)))
 }
+# The last window's X closed its engine a moment ago and it still exits: Off, and Start waits for it. An older file is
+# just left over, and an engine that runs then isn't ours
+$last = Get-Item -LiteralPath ".captions-paused" -ErrorAction SilentlyContinue
+if ($last -and ([DateTime]::UtcNow - $last.LastWriteTimeUtc).TotalSeconds -lt 30 -and (Engine-Running)) { Stop-Captions }
 & $tick
 # An error in a handler must not close the window (WPF ends the app on one) or stop the timer (WPF schedules the next
 # tick only after this one returns): it is noted instead, and the app carries on.
@@ -1815,7 +1839,7 @@ $win.Add_Closing({ param($s, $e)
     if (((Word-Lines $wordsBox.Text) -join "`n") -eq $script:savedWords) { return }
     $a = Ask "Save your words before closing?" "YesNoCancel"
     if ($a -eq "Yes") { Save-Words $wordsBox.Text; $a = if (((Word-Lines $wordsBox.Text) -join "`n") -ne $script:savedWords) { "Cancel" } }  # a line to fix
-    if ($a -eq "Cancel") { $e.Cancel = $true; $win.FindName("CaptionTabButton").IsChecked = $true; Show-Help $false }
+    if ($a -eq "Cancel") { $e.Cancel = $true; Show-Words }
 })
 [void]$win.ShowDialog()
 # The window's X quits everything: the captions vanish at once and their engine closes (in a few seconds), an engine

@@ -32,7 +32,7 @@ Save-File $urls $zip $size {
 }
 if ([long](Get-Item -LiteralPath $zip -ErrorAction SilentlyContinue).Length -lt $size) {  # the part stays, to resume
     if ($script:blocked) { throw "Your DNS filter blocks contabostorage.com, where the engine is hosted (Cloudflare WARP / 1.1.1.1 for Families, NextDNS, Pi-hole or antivirus web protection). Allow that site or pause the filter while installing." }
-    throw "Download failed from all 3 mirrors. Check the internet connection."
+    throw "Download failed from all 3 mirrors. Check the internet connection and the free disk space."
 }
 Set-Content -LiteralPath ".install-step" -Value "verify"
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha256) {
