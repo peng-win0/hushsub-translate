@@ -101,8 +101,18 @@ p.translator._languages = lambda: sdp.PluginTranslator._languages(p.translator)
 assert p._source_language({"language": "ko"}) == "kor_Hang" == p.translator.spoken
 assert p._source_language({"language": "en"}) == "eng_Latn"  # English speech, English captions: shown as said
 assert p._source_language({"language": "xx"}) == "eng_Latn"  # unknown: the last language heard
+for heard, text, want in [("ko", "そこの上流から丸太を組んで", "jpn_Jpan"), ("ja", "안녕하세요", "kor_Hang"),  # Whisper's wrong name for it
+                          ("zh", "センターレフト。", "jpn_Jpan"), ("xx", "ありがとう", "jpn_Jpan"), ("en", "ありがとう", "jpn_Jpan"),
+                          ("en", "They call it ラーメン there", "eng_Latn"), ("ko", "NHK 뉴스 です", "kor_Hang"),
+                          ("ko", "NHKのニュースです", "jpn_Jpan"),
+                          ("zh", "我喜欢の奶茶", "zho_Hans"), ("zh", "한국어の", "kor_Hang"), ("zh", "안녕하세요", "kor_Hang"),
+                          ("zh", "我最喜欢的歌手是あいみょん", "zho_Hans"), ("zh", "韩国的김치很好吃", "zho_Hans"),
+                          ("ru", "Это ラーメン", "rus_Cyrl"),
+                          ("xx", "Dit is ラーメン", "rus_Cyrl"), ("ja", "안녕하세요は挨拶です", "jpn_Jpan"),  # xx: the last one heard
+                          ("zh", "卫生", "zho_Hans"), ("de", "Guten Tag", "deu_Latn")]:
+    assert p._source_language({"language": heard, "text": text}) == want == p.translator.spoken, ("letters", heard, text)
 opts["current_language"] = "ja"                               # a picked language: never detected
-assert p._source_language({"language": "en"}) == "jpn_Jpan"
+assert p._source_language({"language": "en", "text": "안녕하세요"}) == "jpn_Jpan"
 print("auto language ok")
 
 # The caption window stays where it was dragged, also on a second monitor; pulled back only when off the desktop.
@@ -119,13 +129,22 @@ for said, shown in [("For some reason, there was something at the left-hand corn
                     ("There was something on the left-hand side too, uh uh", "There was something on the left-hand side too"),
                     ("Uh, what?", "What?"), ("Uhm. Okay.", "Okay."), ("Eu tenho um carro.", "Eu tenho um carro."),
                     ("Uhura is here.", "Uhura is here."), ("Uh...", "Uh..."), ("Hmm, what kind?", "Hmm, what kind?"),
-                    ("- The staff...", "The staff..."), ("-5 degrees.", "-5 degrees.")]:  # NLLB's subtitle dash goes
+                    ("- The staff...", "The staff..."), ("-5 degrees.", "-5 degrees."),  # NLLB's subtitle dash goes
+                    ("first, first, first, first", "first"), ("Go! Go! Go! Go!", "Go!"), ("10, 10, 10, 10", "10"),
+                    ("5x,5x,5x", "5x"), (",".join(["20"] * 30), "20"), ("0 " * 30, "0"),
+                    ("1,000,000,000,000,000,000", "1,000,000,000,000,000,000"),
+                    ("1,000,000,000 yen", "1,000,000,000 yen"), ("1.000.000.000", "1.000.000.000"),  # numbers, not loops
+                    ("1 000 000 000 euros", "1 000 000 000 euros"), ("Section 3.3.3", "Section 3.3.3"),
+                    ("Uh-uh.", "Uh-uh."), ("It grew .5 percent", "It grew .5 percent"), (".5 percent", ".5 percent"),
+                    (".NET is here", ".NET is here"), ("a .NET app", "a .NET app"), (".The staff , too", "The staff, too")]:
     assert sdp.collapse_repeats(said) == shown, (said, sdp.collapse_repeats(said))
 for said, filler in [("うーん", True), ("えーっと、あの…", True), ("まあ、うーん。", True), ("なんか", True),
-                     ("うーん、そうですね", False), ("", False)]:
+                     ("うーん、そうですね", False), ("", False), ("おーい", True), ("いいえ。", False), ("いえ", False),
+                     ("いえいえ。", False), ("いい？", False), ("おい！", False), ("あの、いいえ", False), ("いいえ、いいえ。", False)]:
     assert sdp.is_filler(said) == filler, said
 t = time.perf_counter()
 assert not sdp.is_filler("うーん" * 2000 + "X")  # a looping hallucination: linear, not exponential
+assert not sdp.is_filler("いい、" * 2000 + "X") and not sdp.is_filler("、" * 2000 + "X")
 assert time.perf_counter() - t < 0.5
 print("fillers ok")
 
@@ -137,6 +156,11 @@ for check, junk in [(sdp.strip_outro, "、" * n + "X"), (sdp.visual_order, "א" 
     check(junk)
     assert time.perf_counter() - t < 0.5, check.__name__  # each rescanned the line once per character
 assert sdp.is_char_loop("顔顔顎顔顤顔") and not sdp.is_char_loop("顔顎顤顔")
+for line in ("....", "顔顔顔顔。", "aaaa", "1.1" * 12, "アアア。", "アーーーーー", "I, I, I"):
+    assert sdp.is_char_loop(line), ("a loop", line)
+for line in ("So...", "No...", "OK...", "はい...", "はい。。。。", "行けーーーー！", "1000", "1,000", "10,000.", "$1,000,000", "5000円",
+             "A1, A2, A3, A4", "", "Mm-hmm.", "Mmm-hmm.", "Woo-hoo!", "Too soon.", "नाना नानी", "いいえ、いいえ。"):
+    assert not sdp.is_char_loop(line) and not sdp.is_filler(line), ("a real line", line)
 print("long junk ok")
 
 # Every language the app lists has a Whisper code the plugin maps (spoken Auto) and a name MiLMMT knows.
@@ -373,5 +397,25 @@ p.translator = None
 p.update_label(long, {"text": long, "audio_source_id": "desktop"}, is_final=True)
 line = p.transcriptions[-1]
 assert len(line) <= sdp.MAX_TEXT and line.endswith(" end."), ("shown", len(line))
-del sys.modules["settings"]
 print("long line ok")
+
+# Your words (the app's list) also when nothing is translated: speech already in the captions' language.
+import tempfile
+words = os.path.join(tempfile.mkdtemp(), "words.txt")
+with open(words, "w", encoding="utf-8") as f:
+    f.write("cooper netties = Kubernetes\n")
+p.glossary_file = words
+for final in (False, True):
+    p.get_plugin_setting = {"extra_intermediate_line": True}.get
+    p.update_label("We run cooper netties", {"text": "We run cooper netties"}, is_final=final)
+    line = p.transcriptions[-1] if final else p.current_intermediate_transcription
+    assert line == "We run Kubernetes", ("your words", final, line)
+assert "We run Kubernetes" not in p.originals, "no small copy of the line above itself"
+sent = []
+sys.modules["settings"] = types.SimpleNamespace(GetOption={"current_language": "auto", "trg_lang": "eng_Latn"}.get)
+p.translator = types.SimpleNamespace(spoken=None)
+p._plugin_translates, p._submit_translation =lambda r: True, lambda text, final, src: sent.append((text, src))
+p.update_label("", {"text": "谢谢大家 ご視聴ありがとうございました", "language": "zh"}, is_final=True)
+assert sent == [("谢谢大家", "zho_Hans")], ("the outro names the language", sent)
+del sys.modules["settings"]
+print("your words ok")
