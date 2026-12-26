@@ -27,7 +27,27 @@ foreach ($installed in $false, $true) {
         @('trap { [void][Windows.MessageBox]::Show("Hushsub Translate failed to start:`n$_", "Hushsub Translate"); break }',
           'trap { "$_ $($_.InvocationInfo.PositionMessage)" | Set-Content "$PSScriptRoot\fail.txt"; break }'),
         @('try { Build-Exe } catch {}', ''),                                            # test_exe.ps1 checks that
+        # this window opens 0 s (the engine in place) or 60 s after the last one told its engine to close, and one still runs
+        @('$last = Get-Item -LiteralPath ".captions-paused" -ErrorAction SilentlyContinue', @'
+$engineWas = ${function:Engine-Running}; function Engine-Running { $true }
+Set-Content -LiteralPath ".captions-paused" -Value ""
+(Get-Item -LiteralPath ".captions-paused").LastWriteTime = [DateTime]::Now.AddSeconds($(if (Engine-Installed) { 0 } else { -60 }))
+$last = Get-Item -LiteralPath ".captions-paused" -ErrorAction SilentlyContinue
+'@),
         @('[void]$win.ShowDialog()', @'
+if (Engine-Installed) { if ($statusTitle.Text -ne "Off" -or -not $script:stopping) { throw "reopened while the last engine still closes, the window says: $($statusTitle.Text)" } }
+elseif ($script:stopping) { throw "an engine that isn't ours counts as the last window's" }
+if (Engine-Installed) {  # Start pressed, but that engine is someone else's and stays
+    $script:restart = $true; & $tick
+    if (-not $script:restart) { throw "Start doesn't wait for the last engine" }
+    $script:stopAt = [DateTime]::Now.AddSeconds(-31); & $tick
+    if ($script:restart -or $statusText.Text -notlike "Another caption engine*") { throw "Start waits for good for an engine that isn't ours: $($statusTitle.Text)" }
+}
+Set-Item function:Engine-Running $engineWas; $script:stopping = $null; Remove-Item -LiteralPath ".captions-paused"
+$chips = foreach ($row in @("Looks", "Budgets") + @($styleOptions.Keys)) { foreach ($r in $win.FindName($row).Children) { [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($r).GetName() } }
+$twice = @($chips | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+if ($chips.Count -lt 40 -or $twice) { throw "a screen reader can't tell these options apart ($($chips.Count) in all): $($twice -join ', ')" }
+foreach ($n in "Font color: White", "Theme: Dark", "GPU use: 25%") { if ($n -notin $chips) { throw "no option is read as ${n}: $($chips -join ', ')" } }
 $want = if (Engine-Installed) { "Light" } else { "Dark" }  # the run's settings file, above
 if ($script:look -ne $want -or $script:dark -ne ($want -eq "Dark")) { throw "opened $script:look (dark: $script:dark), not $want" }
 Save-Settings
@@ -63,6 +83,24 @@ Save-Words "x = y"
 if ([IO.File]::ReadAllText($words) -cne $before) { throw "Save erased the words the window never read" }
 if ($wordsNote.Text -notlike "Not saved*open it again.") { throw "words not saved, and the window says: $($wordsNote.Text)" }
 $script:wordsUnread = $script:wordsLocked = $false; $wordsNote.Text = ""; $script:savedWords = $wasSaved
+# an update is in and the window would reopen: never while unsaved words can't be saved
+function Start-Process { $script:reopened = $true; throw "reopens" }
+$reopen = { $script:reopened = $false; $script:updater = [pscustomobject]@{ HasExited = $true }; Set-Content -LiteralPath ".update-done" -Value "9.9.9"; try { & $tick } catch {}; $script:reopened }
+$typed = $wordsBox.Text; Hold { $script:lost = & $reopen }
+if ($script:lost -or $wordsNote.Text -notlike "Not saved*") { throw "an update reopens the window and drops unsaved words: $($wordsNote.Text)" }
+if ($wordsBox.Text -cne $typed -or ((Word-Lines $typed) -join "`n") -eq $script:savedWords) { throw "after an update, closing doesn't ask about the unsaved words" }
+if ("$($captionTab.Visibility) $($appTab.Visibility)" -ne "Visible Collapsed") { throw "words not saved: the note isn't in view, the Captions page is $($captionTab.Visibility), the App page $($appTab.Visibility)" }
+$oursWas = ${function:Ours-Open}
+function Ours-Open { $true }
+if (& $reopen) { throw "a finished update reopens the window while captions run" }
+Set-Item function:Ours-Open $oursWas
+$bestWas = ${function:Start-Best}; function Start-Best {}
+$script:restart = $true  # their console closed to start again with other settings
+if (& $reopen) { throw "a finished update reopens the window and the captions don't start again" }
+$script:restart = $false; Set-Item function:Start-Best $bestWas
+if (-not (& $reopen)) { throw "an update doesn't reopen the window once the words are saved" }
+Remove-Item function:Start-Process; Remove-Item -LiteralPath ".update-done"; $script:updater = $null
+[IO.File]::WriteAllText($words, $before); $wordsNote.Text = ""; $script:savedWords = $wasSaved
 if (-not (Engine-Installed)) {  # else the app ends that install, and it is this process
     $script:installer = Get-Process -Id $PID; & $tick  # an install that got no byte yet: its bar and "No data" need a total
     if (-not $script:dlMark) { throw "an install without a byte yet shows no progress" }
@@ -87,6 +125,11 @@ if (($asked -join "; ") -ne "Move captions left: -40 0; Move captions right: 40 
 Set-Content -LiteralPath "$PSScriptRoot\.captions-paused" -Value ""
 & $tick
 if ($moveButtons.IsEnabled) { throw "Move buttons on while captions are paused" }
+if (Engine-Installed) {
+    $was = $script:browser; $script:app, $script:browser = "chrome", "vlc"; & $tick
+    if ($statusText.Text -notlike "*in VLC*") { throw "after Stop, with VLC picked, the window says: $($statusText.Text)" }
+    $script:app, $script:browser = $null, $was
+}
 if (Engine-Installed) {  # Stop pauses the engine; after a failed start ("Press Stop, then Start") it closes it, so Start starts anew
     Remove-Item -LiteralPath "$PSScriptRoot\.captions-paused"
     $null = & $click

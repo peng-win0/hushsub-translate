@@ -313,9 +313,11 @@ while (-not $downloadFailed) {
         $rate = [W.Speakers]::Rate($flow)
         $limit = if ($rate -gt 0) { [Math]::Round(30 * 16000 / $rate) } else { 10 }
     } else {
-        if (-not (Get-Process $App -ErrorAction SilentlyContinue)) {
+        $session = (Get-Process -Id $PID).SessionId  # not another signed-in Windows user's browser
+        function App-Open { [bool](Get-Process $App -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) }
+        if (-not (App-Open)) {
             Write-Host "Waiting for $App to start (captions begin automatically)..."
-            while (-not (Get-Process $App -ErrorAction SilentlyContinue)) { Save-Log; Start-Sleep -Seconds 2 }
+            while (-not (App-Open)) { Save-Log; Start-Sleep -Seconds 2 }
             Start-Sleep -Seconds 3  # let the browser finish starting its audio processes
         }
         $process, $device = "$App.exe", ""

@@ -1,14 +1,16 @@
-# Offline check: a screen reader (Narrator, NVDA) hears each new app status once, not every tick of a download
-# (WCAG 4.1.3). Runs CaptionsApp.ps1's own .NET switch line and Set-Status on a small off-screen window, and listens
+# Offline check: a screen reader (Narrator, NVDA) hears each new app status once, not every tick of a download,
+# and whether Your words were saved (WCAG 4.1.3). Runs CaptionsApp.ps1's own .NET switch line, Set-Status and Say-Note on a small off-screen window, and listens
 # the way screen readers do (UI Automation). usage: powershell -File bench/test_a11y.ps1
 $ast = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\CaptionsApp.ps1", [ref]$null, [ref]$null)
 function Fail($what) { "FAIL: $what"; exit 1 }
 $switch = $ast.Find({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Member.Value -eq "SetSwitch" }, $true)
 if (-not $switch) { Fail "no accessibility switch: screen readers never hear a status change" }
 Invoke-Expression $switch.Extent.Text  # before WPF loads, as in the app
-$fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Set-Status" }, $true)
-if (-not $fn) { Fail "no Set-Status" }
-Invoke-Expression $fn.Extent.Text
+foreach ($name in "Set-Status", "Say-Note") {
+    $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    if (-not $fn) { Fail "no $name" }
+    Invoke-Expression $fn.Extent.Text
+}
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, UIAutomationClient, UIAutomationTypes
 $refs = [Windows.Automation.AutomationElement].Assembly.Location, [Windows.Automation.AutomationElementIdentifiers].Assembly.Location
 Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
@@ -27,7 +29,8 @@ public static class Hear {  // a UI Automation client on its own thread, as a sc
 }
 '@
 $statusTitle, $statusText, $panel = (New-Object Windows.Controls.TextBlock), (New-Object Windows.Controls.TextBlock), (New-Object Windows.Controls.StackPanel)
-[void]$panel.Children.Add($statusTitle); [void]$panel.Children.Add($statusText)
+$wordsNote = New-Object Windows.Controls.TextBlock
+foreach ($t in $statusTitle, $statusText, $wordsNote) { [void]$panel.Children.Add($t) }
 $w = New-Object Windows.Window -Property @{ Content = $panel; Width = 300; Height = 100; Left = -3000; Top = -3000
     WindowStartupLocation = "Manual"; ShowActivated = $false; ShowInTaskbar = $false }
 $w.Show()
@@ -48,5 +51,11 @@ if ($statusText.Text -cne "Captions appear when someone speaks.") { Fail "status
 $peer = [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($statusTitle)
 if ("$($peer.GetLiveSetting())" -ne "Polite") { Fail "live setting: $($peer.GetLiveSetting()): screen readers skip it" }
 if ($peer.GetName() -cne "On: Fast. Captions appear when someone speaks.") { Fail "what is said: $($peer.GetName())" }
+$before = [Hear]::Count
+Say-Note "Saved."
+Pump 800
+if ([Hear]::Count -eq $before) { Fail "whether Your words were saved isn't said" }
+$peer = [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($wordsNote)
+if ("$($peer.GetLiveSetting()) $($peer.GetName())" -cne "Polite Saved.") { Fail "Your words' note is read as: $($peer.GetLiveSetting()) $($peer.GetName())" }
 $w.Close()
 "a11y ok"

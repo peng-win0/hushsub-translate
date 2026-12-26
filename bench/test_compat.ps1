@@ -153,6 +153,17 @@ Remove-Item -LiteralPath $yaml
 # captions.ps1 waits, and the app says why, when Windows' privacy switches keep desktop apps off the microphone (the
 # engine crashed at each start): the PC's switch or the desktop apps' one set to Deny blocks it; the Store apps' one
 # (HKCU's own Value) doesn't, nor do missing keys
+# another signed-in Windows user's browser isn't the one to wait for
+$fn = $cap.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "App-Open" }, $true)
+if (-not $fn) { Fail "no App-Open" }
+& {
+    Invoke-Expression $fn.Extent.Text
+    function Get-Process { New-Object psobject -Property @{ SessionId = 7 } }
+    $App, $session = "brave", 7
+    if (-not (App-Open)) { Fail "this user's open browser isn't seen" }
+    $session = 8
+    if (App-Open) { Fail "another Windows user's browser counts as open" }
+}
 $fn = $cap.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Mic-Blocked" }, $true)
 Invoke-Expression $fn.Extent.Text
 function Get-ItemProperty($LiteralPath) {
