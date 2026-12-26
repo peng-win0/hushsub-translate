@@ -1,4 +1,4 @@
-# Offline check of install.ps1: the real script, its addresses and hash pointed at a small local zip laid out like the
+# Offline check of install.ps1: the real script, its addresses, hash and size pointed at a small local zip laid out like the
 # engine's, in a folder in %TEMP%. Nothing is downloaded.
 # usage: powershell -NoProfile -ExecutionPolicy Bypass -File bench\test_install.ps1
 $ErrorActionPreference = "Stop"
@@ -16,12 +16,13 @@ function Broken-Home {  # an install whose program is gone, and a plugin of the 
     [void](New-Item -ItemType Directory "$app\app", "$app\audioWhisper\_internal", "$app\toolchain", "$app\Plugins")
     Set-Content -LiteralPath "$app\audioWhisper\old.dll", "$app\toolchain\old.txt" "old"
     Set-Content -LiteralPath "$app\Plugins\mine.py" "mine"
+    Copy-Item -LiteralPath "$PSScriptRoot\..\app\download.ps1" "$app\app"
 }
 function Install($zip, $address) {
     $text = [IO.File]::ReadAllText("$PSScriptRoot\..\app\install.ps1")
-    $url, $sha = '"https://[^"]+_win\.zip"', '\$sha256 = "[0-9A-F]{64}"'
-    if ([regex]::Matches($text, $url).Count -ne 3 -or [regex]::Matches($text, $sha).Count -ne 1) { throw "FAIL: install.ps1's addresses and hash were not found" }
-    $text = ($text -replace $url, "`"$(([Uri]"$t\$address").AbsoluteUri)`"") -replace $sha, "`$sha256 = `"$((Get-FileHash "$t\$zip").Hash)`""
+    $url, $sha, $bytes = '"https://[^"]+_win\.zip"', '\$sha256 = "[0-9A-F]{64}"', '\$size = \d{10}'
+    if ([regex]::Matches($text, $url).Count -ne 3 -or [regex]::Matches($text, $sha).Count -ne 1 -or [regex]::Matches($text, $bytes).Count -ne 1) { throw "FAIL: install.ps1's addresses, hash and size were not found" }
+    $text = ($text -replace $url, "`"$(([Uri]"$t\$address").AbsoluteUri)`"") -replace $sha, "`$sha256 = `"$((Get-FileHash "$t\$zip").Hash)`"" -replace $bytes, "`$size = $((Get-Item "$t\$zip").Length)"
     [IO.File]::WriteAllText("$app\app\install.ps1", $text)
     Remove-Item -LiteralPath "$app\.install-error.txt" -ErrorAction SilentlyContinue  # as the app does
     Push-Location

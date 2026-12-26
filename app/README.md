@@ -5,6 +5,7 @@ they fit together: [How it works](../docs/details.md#how-it-works).
 
 | File | What it is |
 |---|---|
+| `download.ps1` | Downloads for the two scripts below: resumes a cut-off file, waits out a dropped connection. |
 | `install.ps1` | Downloads the Whispering Tiger engine on the first start and checks it against its SHA-256 hash. |
 | `captions.ps1` | Runs the engine: downloads the mode's models, finds the audio, starts it again after a crash. |
 | `update.ps1` | Installs a newer GitHub release, with **Update automatically** on or after **Check for updates**. |

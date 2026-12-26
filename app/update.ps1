@@ -20,12 +20,17 @@ Set-Location -LiteralPath $top
 Remove-Item -LiteralPath ".update-error.txt" -ErrorAction SilentlyContinue
 $repo = "peng-win0/hushsub-translate"
 $curl, $tar = "$env:SystemRoot\System32\curl.exe", "$env:SystemRoot\System32\tar.exe"  # Windows' own: Git's tar can't unzip
+# as in download.ps1. This file needs no other one: opening a newer ZIP puts it alone into the installed app
+function Proxy-Args($url) {
+    $p = try { [Net.WebRequest]::DefaultWebProxy.GetProxy($url) } catch {}
+    if ($p -and $p.Authority -ne ([Uri]$url).Authority) { "--proxy", $p.AbsoluteUri }
+}
 $current = try { [version]"$(Get-Content -LiteralPath 'version.txt')".Trim() } catch { [version]"0.0.0" }
 
 if (-not $Zip) {
     # a timeout, DNS miss, 429 or 5xx is retried at once, not reported as "No connection" until tomorrow's check.
     # A reset isn't: --retry-all-errors needs curl 7.71, and an unpatched Windows 10 has 7.55 (it would fail every check)
-    $code = & $curl -sL --max-time 20 --retry 2 --retry-delay 2 --retry-max-time 30 -o ".update-check.json" -w "%{http_code}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest"
+    $code = & $curl @(Proxy-Args "https://api.github.com") -sL --max-time 20 --retry 2 --retry-delay 2 --retry-max-time 30 -o ".update-check.json" -w "%{http_code}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest"
     $release = if ($code -eq "200") { Get-Content -LiteralPath ".update-check.json" -Raw | ConvertFrom-Json }
     Remove-Item -LiteralPath ".update-check.json" -ErrorAction SilentlyContinue
     if ($code -eq "000") { throw "No connection to GitHub." }
@@ -42,7 +47,7 @@ if (Get-Process audioWhisper -ErrorAction SilentlyContinue) { return }  # the ap
 if (-not $Zip) {
     $Zip = ".update.zip"
     # Start waits for this: a retry starts only in the first 2 min, so the worst case is ~7 min (one try was 5)
-    & $curl -sL --fail --connect-timeout 30 --max-time 300 --retry 2 --retry-delay 3 --retry-max-time 120 -o $Zip "https://github.com/$repo/archive/refs/tags/$($release.tag_name).zip"
+    & $curl @(Proxy-Args "https://github.com") -sL --fail --connect-timeout 30 --max-time 300 --retry 2 --retry-delay 3 --retry-max-time 120 -o $Zip "https://github.com/$repo/archive/refs/tags/$($release.tag_name).zip"
     if ($LASTEXITCODE) { throw "Download failed (curl $LASTEXITCODE)." }
 }
 if (Test-Path -LiteralPath ".update") { Remove-Item -LiteralPath ".update" -Recurse -Force }
@@ -98,5 +103,5 @@ try {
     throw "Update to $Version failed, nothing was changed: $why"
 }
 Remove-Item -LiteralPath ".update", ".update-backup" -Recurse -Force -ErrorAction SilentlyContinue
-if ($Zip -eq ".update.zip") { Remove-Item -LiteralPath $Zip }
+if ($Zip -eq ".update.zip") { Remove-Item -LiteralPath $Zip -ErrorAction SilentlyContinue }  # held open (antivirus): the update is done all the same
 Set-Content -LiteralPath ".update-done" -Value $Version

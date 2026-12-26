@@ -49,6 +49,25 @@ try { ([IO.File]::Open("$PSScriptRoot\app\icon.ico", "Open", "ReadWrite", "Read"
 if (@(Test-Path -LiteralPath "$PSScriptRoot\app.ico","$PSScriptRoot\captions.ps1", "$PSScriptRoot\Profiles", "$PSScriptRoot\fonts", "$PSScriptRoot\glossary.txt") -contains $true) { throw "an old file stayed at the top" }
 if ("$(Get-Content -LiteralPath "$PSScriptRoot\app\glossary.txt" -Encoding UTF8)" -ne "Mine = Mine$([char]0xE9)") { throw "the users ANSI words didnt move into app as UTF-8" }
 if (($wordsBox.Text -split "`r`n")[0] -ne "Mine = Mine$([char]0xE9)") { throw "an ANSI glossary read as: $($wordsBox.Text)" }
+$words = "$PSScriptRoot\app\glossary.txt"; $before, $wasSaved = [IO.File]::ReadAllText($words), $script:savedWords
+function Hold($do, $share = "None") { $lock = [IO.File]::Open($words, "Open", "Read", $share); try { $null = & $do } finally { $lock.Close() } }  # as another program would
+Hold { Save-Words "x = y" } "Read"  # it can be read, not written
+if ($wordsNote.Text -notlike "Not saved*Try again.") { throw "words not saved in a file open for reading, and the window says: $($wordsNote.Text)" }
+Hold { Save-Words "x = y" }
+if ([IO.File]::ReadAllText($words) -cne $before -or $wordsNote.Text -notlike "Not saved*Try again.") { throw "words saved while the file is held: $($wordsNote.Text)" }
+Save-Words "x = y"
+if ($wordsNote.Text -ne "Saved.") { throw "words can't be saved once the file is free again: $($wordsNote.Text)" }
+[IO.File]::WriteAllText($words, $before)
+$script:savedWords = $null; Hold { Read-Words }  # held as the window opened
+Save-Words "x = y"
+if ([IO.File]::ReadAllText($words) -cne $before) { throw "Save erased the words the window never read" }
+if ($wordsNote.Text -notlike "Not saved*open it again.") { throw "words not saved, and the window says: $($wordsNote.Text)" }
+$script:wordsUnread = $script:wordsLocked = $false; $wordsNote.Text = ""; $script:savedWords = $wasSaved
+if (-not (Engine-Installed)) {  # else the app ends that install, and it is this process
+    $script:installer = Get-Process -Id $PID; & $tick  # an install that got no byte yet: its bar and "No data" need a total
+    if (-not $script:dlMark) { throw "an install without a byte yet shows no progress" }
+    $script:installer = $script:dlMark = $null
+}
 function Start-Best { $script:started = "Start-Best" }; function Start-Install { $script:started = "Start-Install" }; function Engine-Running { $false }
 $click = { $script:clicked = $null; $script:started = $null; $button.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))); $script:started }
 $script:updater, $script:updateApply = (Get-Process -Id $PID), $true  # an update that began installing this second
@@ -71,11 +90,16 @@ if ($moveButtons.IsEnabled) { throw "Move buttons on while captions are paused" 
 if (Engine-Installed) {  # Stop pauses the engine; after a failed start ("Press Stop, then Start") it closes it, so Start starts anew
     Remove-Item -LiteralPath "$PSScriptRoot\.captions-paused"
     $null = & $click
+    if (-not $script:stopping) { throw "Stop with no engine yet left its console waiting: it would load an engine later" }
+    $script:stopping = $null; Remove-Item -LiteralPath "$PSScriptRoot\.captions-paused"
+    function Engine-Running { $true }
+    $null = & $click
     if ($script:stopping -or -not (Test-Path -LiteralPath "$PSScriptRoot\.captions-paused")) { throw "Stop while captions run didn't pause them" }
     Remove-Item -LiteralPath "$PSScriptRoot\.captions-paused"; Set-Content -LiteralPath "$PSScriptRoot\.captions-failed" -Value "Download failed"
     $null = & $click
     if (-not $script:stopping) { throw "Stop after a failed start left its console open: Start would only resume it" }
     $script:stopping = $null; Remove-Item -LiteralPath "$PSScriptRoot\.captions-failed"
+    function Engine-Running { $false }
 }
 # a paused engine stays loaded while a newer version is only known (Start resumes at once); it closes for an update
 # that is about to install: auto-update on, or Update now pressed. The update itself is a stand-in: nothing goes online
