@@ -443,14 +443,18 @@ def visual_order(line):
 # A whole phrase (1-40 chars) said 3+ times in a row, separated by spaces/punctuation.
 # Needs a separator so normal words ("book") are untouched; 2x ("hello hello") is left alone.
 # Bounded lengths keep the regex fast on long looping hallucinations.
-_REPEAT = re.compile(r"\b(\w.{0,39}?)(?:[\s,.!?、。…]{1,3}\1\b){2,}", re.IGNORECASE)
+# Not inside a number ("1,000,000,000", "1 000 000 000" and "3.3.3" are no loops), unless it goes on: "20,20,20,20,20,20,20".
+_REPEAT = re.compile(r"\b(\w.{0,39}?)(?:(?:(?!(?<=\d)(?:[,.]\d|\s000\b))[\s,.!?、。…]{1,3}\1\b){2,}"
+                     r"|(?:[\s,.!?、。…]{1,3}\1\b){6,})", re.IGNORECASE)
 
 
 # Source lines that are only Japanese filler sounds ("うううう", "なんか", "えーっと").
 # Translators turn these into junk like "Oh, my God.", so they are not shown at all.
 # No word made only of the [...] sounds ("うーん"): two ways to match it backtracks exponentially (CodeQL py/redos).
+# A line where one of four real words stands alone is kept (いいえ, いえ: no; いい: good; おい: hey). ええ and うん are
+# "yes" too, but mostly a listener's hum: they still go.
 _FILLER = re.compile(
-    r"^(?:[\sあいうえおぁぃぅぇぉんーっ〜~、。!！?？…・]|なんか|えーっと|えっと|えーと|あの|その|まあ|ほら)*$")
+    r"^(?!(?:.*[\s、。!！?？…・])?(?:いいえ|いえ(?:いえ)?|いい|おい)(?:[\s、。!！?？…・]|$))(?:[\sあいうえおぁぃぅぇぉんーっ〜~、。!！?？…・]|なんか|えーっと|えっと|えーと|あの|その|まあ|ほら)*$")
 
 
 # Whole-line sound events Whisper writes in Japanese -> YouTube-style tags (shown instead of a translation).
@@ -528,12 +532,21 @@ def is_fake(source_text):
 
 
 def is_char_loop(source_text):
-    """Whisper junk like '顔顔顎顔顤顔': a single character makes up most of the line."""
+    """Whisper junk like '顔顔顎顔顤顔': a single character makes up most of the line, and also of its letters alone
+    ("No...", "行けーーーー！" and "Mm-hmm." are real; a line without letters goes by the first). Digits repeat in real
+    numbers ("1,000"), so those need a very long line."""
     chars = [c for c in (source_text or "") if not c.isspace()]
-    return len(chars) >= 4 and max(Counter(chars).values()) / len(chars) > 0.5  # one pass, not one per character
+    letters = [c for c in chars if c.isalnum() and c != "ー"] or chars
+    if len(chars) < 4 or max(Counter(chars).values()) / len(chars) <= 0.5:  # one pass, not one per character
+        return False
+    top, n = Counter(letters).most_common(1)[0]
+    return n / len(letters) > 0.5 and (not top.isdigit() or len(letters) >= 20)
 
 
 _WORD = "0-9A-Za-zÀ-ɏЀ-ӿ"  # letters of the languages that put spaces between words (Latin, Cyrillic)
+
+
+GLOSSARY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "glossary.txt")
 
 
 def load_glossary(path):
@@ -553,6 +566,18 @@ def load_glossary(path):
                                   (f"(?![{_WORD}])" if word.match(k[-1]) else "")
                                   for k in sorted(pairs, key=len, reverse=True)), re.IGNORECASE)
     return lambda text: pattern.sub(lambda m: pairs.get(m.group(0).lower(), m.group(0)), text)  # .get: Unicode folds a few letters differently
+
+
+def your_words(who, text):
+    """The app's Your words in `text`: re-read on the next line after a change, no restart. `who` (the translator, or the
+    plugin when nothing is translated) holds the loaded file."""
+    try:
+        mtime = os.path.getmtime(who.glossary_file)
+    except OSError:
+        mtime = None
+    if mtime != who.glossary_mtime:
+        who.glossary_mtime, who.glossary = mtime, load_glossary(who.glossary_file)
+    return who.glossary(text) if who.glossary else text
 
 
 # Where a sentence ends: after 。！？, after Japanese or Chinese with !, ? or !? (not before a closing quote, nor before
@@ -587,7 +612,9 @@ def tidy_english(text):
 
 
 # "uh"/"uhm" as a word: a filler in every caption language that writes it (not "um": Portuguese "one")
-_UH = re.compile(r"(?:,\s*)?\b[Uu]h+m?\b(?=[\s,.!?]|$)")
+_UH = re.compile(r"(?:,\s*)?(?<!-)\b[Uu]h+m?\b(?=[\s,.!?]|$)")  # not the end of "uh-uh" ("no")
+# A space before punctuation, or punctuation in front of a line; not the point of ".5" or ".NET"
+_STRAY = re.compile(r"^(?:[,.](?!\d|[A-Z]{2})|[-–—](?=\s))\s*|\s+(?=[,.!?](?!\d|[A-Z]{2}))")
 
 
 def collapse_repeats(text):
@@ -596,7 +623,7 @@ def collapse_repeats(text):
     prev = None
     while prev != text:
         prev, text = text, _REPEAT.sub(r"\1", text)
-    cut = re.sub(r"^(?:[,.]|[-–—](?=\s))\s*|\s+(?=[,.!?])", "", re.sub(r"\s{2,}", " ", _UH.sub("", text)).strip(" ,、"))
+    cut = _STRAY.sub("", re.sub(r"\s{2,}", " ", _UH.sub("", text)).strip(" ,、"))
     if not cut.strip(" ,.!?"):
         return text.strip(" ,、")
     return cut[0].upper() + cut[1:] if text[:1].isupper() else cut
@@ -985,8 +1012,7 @@ class PluginTranslator:
         self.lfm2 = None  # LFM2 (tokenizer, model, end-of-turn token ids)
         self.times = deque(maxlen=12)  # seconds per translated line (fast pass), for STATS_FILE
         # names and jargon in any spoken language: Kronii not "cronyism", スパチャ = Super Chat not "spa treat" (bench/mt, 2026-10-07)
-        # (the app's Your words edits it: re-read on the next line after a change, no restart)
-        self.glossary_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "glossary.txt")
+        self.glossary_file = GLOSSARY_FILE
         self.glossary_mtime = None
         self.glossary = None
         threading.Thread(target=self._fast_loop, daemon=True).start()
@@ -994,14 +1020,7 @@ class PluginTranslator:
             threading.Thread(target=self._good_loop, daemon=True).start()
 
     def submit(self, seq, text, final, src):
-        try:
-            mtime = os.path.getmtime(self.glossary_file)
-        except OSError:
-            mtime = None
-        if mtime != self.glossary_mtime:
-            self.glossary_mtime, self.glossary = mtime, load_glossary(self.glossary_file)
-        if self.glossary:
-            text = self.glossary(text)
+        text = your_words(self, text)
         with self.cv:
             if final:
                 self.finals.append((seq, text, src))
@@ -1928,11 +1947,24 @@ class SubtitleDisplayPlugin(Plugins.Base):
 
     def _source_language(self, result_obj):
         """The language this line is translated from: the profile's, or with spoken "Auto" the one Whisper heard
-        in it (a language the app doesn't list: the last one heard). It travels with the line through the queues."""
+        in it (a language the app doesn't list: the last one heard). It travels with the line through the queues.
+        Whisper often calls Japanese TV sound Korean and still writes it in Japanese, so kana or Hangul decide when the
+        line has no letter of the language it named (Chinese: when they outnumber its characters). So a line of another
+        language that quotes a Japanese or Korean word stays."""
         import settings
         if str(settings.GetOption("current_language") or "").casefold() not in ("auto", "", "none", "null"):
             return settings.GetOption("src_lang")
         spoken = WHISPER_TO_NLLB.get(str(result_obj.get("language") or ""))
+        text = str(result_obj.get("text") or "")
+        kana, hangul = len(re.findall("[ぁ-ゖァ-ヺ]", text)), len(re.findall("[가-힣]", text))
+        if spoken in ("jpn_Jpan", "kor_Hang"):
+            wrong = not (kana if spoken == "jpn_Jpan" else hangul)
+        elif spoken in ("zho_Hans", "yue_Hant"):
+            wrong = kana + hangul > len(re.findall("[㐀-鿿]", text))
+        else:
+            wrong = not re.search(r"[^\W\d_ぁ-ヿ㐀-鿿가-힣々]", text)  # no letter but Japanese, Chinese or Korean ones
+        if wrong and (kana or hangul):
+            spoken = "jpn_Jpan" if kana > hangul else "kor_Hang"
         if spoken:
             self.translator.spoken = spoken
         return spoken or self.translator._languages()[0]
@@ -2029,6 +2061,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
         if new:
             self._chat(text, seq)
 
+    glossary_file, glossary_mtime, glossary = GLOSSARY_FILE, None, None  # see your_words
     chatbox = False  # the app's VRChat chatbox switch
     _chat_seq = 0  # the newest line sent to the chatbox
 
@@ -2074,13 +2107,14 @@ class SubtitleDisplayPlugin(Plugins.Base):
             return
         if tag is None and self._plugin_translates(result_obj):
             import settings
-            src = self._source_language(result_obj)
+            src = self._source_language(dict(result_obj, text=source_text))  # without a made-up Japanese outro
             if src != settings.GetOption("trg_lang"):  # else already in the captions' language: shown as said
                 self._submit_translation(source_text, is_final, src)
                 return
         if is_final and self._display_lock is not None:
             with self._display_lock:
                 self._final_cut = self._seq  # drafts still being translated are outdated now
+        source_text = your_words(self, source_text)
         # the line as said, without the made-up outro (when nothing is translated, it's what is shown); another audio
         # route shows the text it passes on, capped the same way
         shown = self._select_display_text(pipeline_text, dict(result_obj, text=source_text))[-MAX_TEXT:]
