@@ -93,7 +93,8 @@ LFM2-350M-ENJP-MT with llama.cpp (source in `runner/llama/`). Each library bring
 own CMake project. The versions of whisper.cpp, llama.cpp and the Vulkan SDK are pinned in
 `.github/workflows/runner.yml`.
 
-- **A pull request** that changes `runner/` or that workflow builds both on GitHub's Windows runner. The build fails if
+- **A pull request** that changes `runner/` or that workflow builds both on GitHub's Windows runner, then checks which
+  graphics card they would pick on PCs with two (`runner/test_pick_gpu.cpp`). The build also fails if
   either program imports any DLL other than the graphics driver's `vulkan-1.dll` and Windows' `KERNEL32.dll` and
   `ADVAPI32.dll`. That is why OpenMP is off: it would need `VCOMP140.DLL` from the Visual C++ runtime.
 - **To publish a build,** push a new tag with git: `git tag runner-vN` (N one higher than the last), then

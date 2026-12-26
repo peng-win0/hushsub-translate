@@ -12,7 +12,7 @@
 // Exit 3 when Vulkan finds no GPU; without the graphics driver's vulkan-1.dll, Windows can't start it. Decoding as the most accurate of three setups measured on a Radeon 780M
 // (whisper-cli -bo 1 -mc 0 -sns, timestamps and temperature fallback on). stdout belongs to the replies: whatever
 // the libraries print goes to stderr.
-#include "ggml-backend.h"
+#include "pick_gpu.h"
 #include "whisper.h"
 
 #include <fcntl.h>
@@ -38,14 +38,11 @@ int main(int argc, char ** argv) {
 
     // Without a Vulkan GPU whisper.cpp quietly runs on the CPU, far slower than CPU mode's Whisper small: refuse, so
     // the app falls back to that. (ggml already leaves out software Vulkan devices.)
-    bool gpu = false;
-    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
-        const auto t = ggml_backend_dev_type(ggml_backend_dev_get(i));
-        gpu = gpu || t == GGML_BACKEND_DEVICE_TYPE_GPU || t == GGML_BACKEND_DEVICE_TYPE_IGPU;
-    }
-    if (!gpu) { fprintf(stderr, "no GPU\n"); return 3; }
+    const int gpu = pick_gpu();
+    if (gpu < 0) { fprintf(stderr, "no GPU\n"); return 3; }
 
-    whisper_context_params cp = whisper_context_default_params();  // GPU, flash attention, the first GPU
+    whisper_context_params cp = whisper_context_default_params();  // GPU, flash attention
+    cp.gpu_device = gpu;
     whisper_context * ctx = whisper_init_from_file_with_params(argv[1], cp);
     if (!ctx) { fprintf(stderr, "cannot load %s\n", argv[1]); return 1; }
     {   // warm-up on 1 s of silence: the GPU's first pass took 5.9 s on the 780M against ~1.1 s after (smoke run)
