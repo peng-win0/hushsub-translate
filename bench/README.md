@@ -41,6 +41,11 @@ with `english.py` or `fleurs.py`.
 - `python bench/english.py`: English test audio from `english.txt`, read by the Windows voices.
 - `sh bench/langs.sh`: recognition per language on FLEURS clips (`fleurs.py` fetches 12 per language), about 6 min a
   language. Run it again after a stop and it carries on where it stopped.
+- `sh bench/asr/asr-run.sh NAME=model.gguf ...`: the app's Whisper against other speech recognizers that run on
+  [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp): errors on 50 FLEURS clips in each of 14
+  languages, text written when nobody speaks, delay and memory. It fetches the clips by itself. Unpack
+  transcribe.cpp's two wheels (`transcribe_cpp` and `transcribe_cpp_native_cu12`) into `bench/out/asr/py/` first.
+  `python -I bench/asr/asr_eval.py check` tests its scoring offline. Results: [asr/RESULTS.md](asr/RESULTS.md).
 - `sh bench/mt/mt-run.sh`: translation only, on the sentences in `mt/` (`mt/fleurs_mt.py` makes more).
 - `python bench/mt/judge.py bench/mt/out/results.json`: the Claude API scores each runner's translations from 0 to
   100, blind, against the reference (or the source alone where a row has none), and writes `results-judged.json`.
