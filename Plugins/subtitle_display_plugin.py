@@ -555,6 +555,30 @@ def load_glossary(path):
     return lambda text: pattern.sub(lambda m: pairs.get(m.group(0).lower(), m.group(0)), text)  # .get: Unicode folds a few letters differently
 
 
+# Where a sentence ends: after 。！？, after Japanese or Chinese with !, ? or !? (not before a closing quote, nor before
+# って or と言, which say that it was one), and after .!?… and a space
+_SENTENCE_END = re.compile(r"(?:(?<=[。！？])|(?<=[^\x00-\x7f][!?])|(?<=[^\x00-\x7f][!?]{2}))"
+                           r"(?![。！？!?）)”’»\"\s]|って|と[言思聞い])"
+                           r"|(?<=[。！？.!?…])\s+(?=\S)")
+# A point that ends no sentence: after one letter ("U.S.", "z.B."), a title, or a date's number ("3. Oktober", not "3-1.")
+_ABBREV = re.compile(r"\b(?:[^\W\d_]|(?<!-)\d{1,2}|No|Nr|Mt|Mrs?|Ms|Dra?|St|Sra?|Prof|Jr|vs)\.$")
+SHORT_SENTENCE = 6  # letters; a shorter one ("はい。", "Yes.") stays with the next: alone, NLLB makes things up
+
+
+def sentences(text):
+    """The sentences of a line, for NLLB: given several at once, it mostly translates one or two and drops the rest."""
+    starts = [0]
+    for end in _SENTENCE_END.finditer(text):
+        part = text[starts[-1]:end.start()].strip()
+        quoting = any(part.count(a) > part.count(b) for a, b in ("「」", "『』"))
+        small = text[end.end():end.end() + 1].islower()  # "I think... we should go": still the same sentence
+        if len(part) >= SHORT_SENTENCE and not (quoting or small or _ABBREV.search(part)):
+            starts.append(end.end())
+    if len(starts) > 1 and len(text[starts[-1]:].strip()) < SHORT_SENTENCE:
+        starts.pop()
+    return [text[a:b].strip() for a, b in zip(starts, starts[1:] + [None])]
+
+
 def tidy_english(text):
     """LFM2 sometimes answers in lowercase or with a subtitle dash ('- i know.'); fix that."""
     text = re.sub(r"^[\s\-–—]+", "", text or "")
@@ -1144,11 +1168,11 @@ class PluginTranslator:
             return None
         tokenizer, translator = self.fast
         tokenizer.src_lang = src
-        tokens = tokenizer.convert_ids_to_tokens(tokenizer.encode(text))
-        result = translator.translate_batch([tokens], target_prefix=[[trg]], beam_size=2, no_repeat_ngram_size=3,
+        lines = [tokenizer.convert_ids_to_tokens(tokenizer.encode(s)) for s in sentences(text)]
+        result = translator.translate_batch(lines, target_prefix=[[trg]] * len(lines), beam_size=2, no_repeat_ngram_size=3,
                                             repetition_penalty=1.1, max_decoding_length=96)
-        out = result[0].hypotheses[0][1:]  # drop the target language token
-        return tokenizer.decode(tokenizer.convert_tokens_to_ids(out), skip_special_tokens=True).strip()
+        out = [tokenizer.convert_tokens_to_ids(r.hypotheses[0][1:]) for r in result]  # without the target language token
+        return " ".join(tokenizer.decode(ids, skip_special_tokens=True).strip() for ids in out).strip()
 
     def _fast_loop(self):
         started = time.time()
