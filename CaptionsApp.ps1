@@ -14,6 +14,8 @@ Add-Type -Name Win -Namespace W -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
 [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
 [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentThread();
 [DllImport("kernel32.dll")] public static extern bool SetThreadPriority(IntPtr t, int priority);
 '@
@@ -23,7 +25,7 @@ if ($PSScriptRoot -like "$([IO.Path]::GetTempPath())*") {  # opened inside the Z
     # No question: the double-click was the choice, and Install still warns when the disk is short of the ~20 GB.
     $target = Join-Path $env:LOCALAPPDATA "Programs\Hushsub Translate"
     if (-not (Test-Path -LiteralPath "$target\CaptionsApp.ps1")) {
-        if (@(Test-Path -LiteralPath "app\captions.ps1", "app\install.ps1", "app\update.ps1", "app\launcher.cs", "app\Profiles", "app\fonts", "Plugins") -contains $false) {
+        if (@(Test-Path -LiteralPath "app\captions.ps1", "app\download.ps1", "app\install.ps1", "app\update.ps1", "app\launcher.cs", "app\Profiles", "app\fonts", "Plugins") -contains $false) {
             [void][Windows.MessageBox]::Show("Extract the ZIP first: right-click it, Extract all, then open Hushsub Translate.bat in the extracted folder.", "Hushsub Translate")
             return
         }
@@ -58,7 +60,10 @@ try { $first = $instance.WaitOne(0) } catch [Threading.AbandonedMutexException] 
 if (-not $first) {
     $open = Get-Process "Hushsub Translate", "Private Captions", powershell -ErrorAction SilentlyContinue |
         Where-Object { $_.Id -ne $PID -and $_.MainWindowTitle -in "Hushsub Translate", "Private Captions" } | Select-Object -First 1  # the name before 1.5.0
-    if ($open) { [void](New-Object -ComObject WScript.Shell).AppActivate($open.Id) }
+    if ($open) {
+        if ([W.Win]::IsIconic($open.MainWindowHandle)) { [void][W.Win]::ShowWindowAsync($open.MainWindowHandle, 9) }  # SW_RESTORE: AppActivate leaves a minimized window minimized
+        [void](New-Object -ComObject WScript.Shell).AppActivate($open.Id)
+    }
     return
 }
 
@@ -1146,7 +1151,10 @@ function Read-Words {
         $t = [IO.File]::ReadAllLines($f, [Text.Encoding]::Default)
         try { [IO.File]::WriteAllLines($f, $t) } catch {}
         $t
-    } catch {}  # none yet, or locked
+    } catch {  # none yet, or held by another program: Save-Words must not write over what wasn't read
+        $script:wordsLocked = Test-Path -LiteralPath $f
+        if ($null -eq $script:savedWords) { $script:wordsUnread = $script:wordsLocked }  # as the window opened: the box never had them
+    }
 }
 $wordsBox.Text = @(Read-Words | Where-Object { $_.Trim() -and -not $_.TrimStart().StartsWith("#") }) -join "`r`n"
 function Word-Lines([string]$text) { @($text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
@@ -1155,8 +1163,12 @@ function Save-Words([string]$text, [switch]$Force) {
     $lines = @(Word-Lines $text)
     $bad = @($lines | Where-Object { -not $_.StartsWith("#") -and $_ -notmatch '^[^=]*\S[^=]*=' })
     if ($bad -and -not $Force) { $wordsNote.Text = "Needs heard = shown: $($bad[0])"; return }
+    $script:wordsLocked = $false
     $help = @(Read-Words | Where-Object { $_.TrimStart().StartsWith("#") })
-    [IO.File]::WriteAllLines("$PSScriptRoot\app\glossary.txt", [string[]]($help + $lines))  # UTF-8 without BOM
+    if ($script:wordsUnread) { $wordsNote.Text = "Not saved: your saved words couldn't be read. Close this window and open it again."; return }
+    if ($script:wordsLocked) { $wordsNote.Text = "Not saved: another program has the file open. Try again."; return }
+    try { [IO.File]::WriteAllLines("$PSScriptRoot\app\glossary.txt", [string[]]($help + $lines)) }  # UTF-8 without BOM
+    catch { $wordsNote.Text = "Not saved: another program has the file open, or it is read-only. Try again."; return }
     $wordsNote.Text = if ($lines) { "Saved." } else { "All deleted." }
     $script:savedWords = $lines -join "`n"
 }
@@ -1313,8 +1325,9 @@ $button.Add_Click({
         Start-Install
     }
     elseif ($script:restart -or ((Ours-Open) -and -not (Test-Path -LiteralPath ".captions-paused"))) { $script:restart = $false
-        # Stop: at once (a model download pauses). After a failed start it closes: that console has nothing left to resume
-        if (@(Test-Path -LiteralPath ".captions-download", ".captions-failed") -contains $true) { Stop-Captions } elseif (Ours-Open) { Pause-Captions }
+        # Stop: at once (a model download pauses). After a failed start, or with no engine yet (waiting for the browser), it
+        # closes: that console has nothing to resume, and only paused, it would still load an engine later
+        if (@(Test-Path -LiteralPath ".captions-download", ".captions-failed") -contains $true -or -not (Engine-Running)) { Stop-Captions } elseif (Ours-Open) { Pause-Captions }
     }
     elseif ((Ours-Open) -and -not $script:stopping -and (Start-Key (Resolve-Browser)) -eq $script:startKey) {
         Remove-Item -LiteralPath ".captions-paused" -ErrorAction SilentlyContinue  # Start: the paused engine, at once
@@ -1666,7 +1679,8 @@ $tick = {
     # Install done: on to the first captions (their models download now), no second press and wait. The same when the
     # program comes back while its download runs (allowed in the antivirus), and that download ends. Once: with captions
     # open already, Start and Stop are the user's
-    $loading = (Test-Path -LiteralPath "engine-download.zip") -and -not (Test-Path -LiteralPath ".install-step")
+    # (no zip: no byte came yet, or with .install still there the installer is cleaning up)
+    $loading = -not (Test-Path -LiteralPath ".install-step") -and ((Test-Path -LiteralPath "engine-download.zip") -or -not (Test-Path -LiteralPath ".install"))
     if ($script:installer -and (Engine-Installed) -and (-not $installing -or $loading)) {
         if ($installing) { Stop-Install; $installing = $false }
         $script:installer = $null
@@ -1707,7 +1721,7 @@ $tick = {
     $gb = $zip.Length / 1GB
     # captions.ps1 downloading a model: name, zip, size (name only while it checks and unpacks it)
     $dl = if ($open) { @("$(Get-Content -LiteralPath '.captions-download' -ErrorAction SilentlyContinue)".Split("`t") | Where-Object { $_ }) }
-    $have, $total = if ($installing -and -not $step -and $zip) { $zip.Length, 5122715193 }
+    $have, $total = if ($installing -and -not $step) { [double]$zip.Length, 5122715193 }  # no file until the first byte: 0
                     elseif ($dl.Count -eq 3) { [double](Get-Item -LiteralPath $dl[1] -ErrorAction SilentlyContinue).Length, [double]$dl[2] }
     # download speed over the last 10 s, so a slow download doesn't look stuck
     if ($total -and $script:dlMark -and $have -ge $script:dlMark[1]) {

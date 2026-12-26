@@ -14,6 +14,7 @@ Set-Location -LiteralPath $top
 # the engine decodes audio with ffmpeg, which its zip brings in toolchain\ (Whispering Tiger's own app puts it on PATH;
 # without it every line fails with "[WinError 2] The system cannot find the file specified")
 $env:PATH = "$top\toolchain\ffmpeg\bin;$env:PATH"
+. "$PSScriptRoot\download.ps1"
 $Host.UI.RawUI.WindowTitle = $Title
 # wide enough that the engine's lines don't wrap: the Log panel wraps them to its own width
 try { $Host.UI.RawUI.BufferSize = New-Object Management.Automation.Host.Size 500, $Host.UI.RawUI.BufferSize.Height } catch {}
@@ -201,18 +202,7 @@ function Get-Model($m) {
     if ($m.Raw -and (Test-Path -LiteralPath ".cache\$($m.Raw)")) { return }  # only to be converted: the plugin does that
     Write-Host ("Downloading the {0} ({1}, only the first time)..." -f $m.Label, $(if ($m.Size -lt 1GB) { "{0:0} MB" -f ($m.Size / 1MB) } else { "{0:0.0} GB" -f ($m.Size / 1GB) }))
     Set-Content -LiteralPath ".captions-download" -Value "$($m.Label)`t$zip`t$($m.Size)"
-    foreach ($url in $urls) {
-        # retry here, not with curl's --retry: that throws away what the run downloaded, a re-run resumes it (-C -)
-        for ($try = 1; $try -le 5 -and (& $size) -lt $m.Size; $try++) {
-            $curl = Start-Process "$env:SystemRoot\System32\curl.exe" -NoNewWindow -PassThru `
-                -ArgumentList "-L --fail --connect-timeout 30 --speed-limit 1024 --speed-time 60 -C - -s -o `"$zip`" `"$url`""
-            $null = $curl.Handle  # keep the handle so ExitCode is available later
-            while (-not $curl.WaitForExit(1000)) { Save-Log }
-            if ($curl.ExitCode -notin 18, 28, 56) { break }  # partial file, stalled, connection reset: again; else next mirror
-            Start-Sleep -Seconds 5
-        }
-        if ((& $size) -eq $m.Size) { break }
-    }
+    Save-File $urls $zip $m.Size { $m.Into -eq "hushwhisper" }  # those: one round, the captions can start without them
     Set-Content -LiteralPath ".captions-download" -Value $m.Label  # the app: checking and unpacking
     Save-Log
     $good = $ok = (& $size) -eq $m.Size -and (Get-FileHash -LiteralPath $zip).Hash -eq $m.Sha
@@ -246,6 +236,7 @@ $speech = switch ($profileName) {
 }
 foreach ($m in @($vad) + $speech + $translator[$profileName]) {
     $why = Get-Model $m
+    if ($why -and $m.Into -eq "hushwhisper") { Write-Host "The processor does the speech recognition instead."; continue }  # the plugin's fallback
     if ($why) { Save-Log; Set-Content -LiteralPath ".captions-failed" -Value $why; $downloadFailed = $true; break }
 }
 # Language detection (1.1 GB): the engine downloads it on every start until the file exists, but uses it only to

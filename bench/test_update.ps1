@@ -11,21 +11,24 @@ function Release($ver, $broken) {
     # a GitHub-style release zip: one top folder holding the app
     $rel = "$t\rel-$ver\hushsub-translate-$ver"
     [void](New-Item -ItemType Directory -Force "$rel\app\Profiles")
-    foreach ($f in "CaptionsApp.ps1", "app\captions.ps1", "app\update.ps1", "app\Profiles\balanced.yaml") { Copy-Item "$src\$f" "$rel\$f" }
+    foreach ($f in "CaptionsApp.ps1", "app\captions.ps1", "app\download.ps1", "app\update.ps1", "app\Profiles\balanced.yaml") { Copy-Item "$src\$f" "$rel\$f" }
     [IO.File]::WriteAllLines("$rel\app\glossary.txt", [string[]]("# a new comment", "MyWord = Different", "NewWord = New", "OffWord = Shipped"))
     [IO.File]::WriteAllLines("$rel\version.txt", [string[]]$ver)
     if ($broken) { Set-Content "$rel\app\captions.ps1" "function {" }
     & "$env:SystemRoot\System32\tar.exe" -a -cf "$t\$ver.zip" -C "$t\rel-$ver" "hushsub-translate-$ver"
     "$t\$ver.zip"
 }
-function Run($zip, $ver) {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File "$app\app\update.ps1" -Apply -Zip $zip -Version $ver
+function Run($zip, $ver, [switch]$held) {  # from the name a download gets; $held: another program has it open
+    Copy-Item $zip "$app\.update.zip"
+    $hold = if ($held) { [IO.File]::Open("$app\.update.zip", "Open", "Read", "Read") }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$app\app\update.ps1" -Apply -Zip ".update.zip" -Version $ver
+    if ($hold) { $hold.Close() }
     "$(Get-Content "$app\.update-error.txt" -ErrorAction SilentlyContinue)"
 }
 
 if (Test-Path $t) { Remove-Item $t -Recurse -Force }
 [void](New-Item -ItemType Directory "$app\app")
-Copy-Item "$src\app\update.ps1" "$app\app\"
+Copy-Item "$src\app\update.ps1" "$app\app\"  # alone, as a newer ZIP brings it to an older app
 Set-Content "$app\CaptionsApp.ps1" "# old"
 $mine = "MyWord = Min$([char]0xE9) # OffWord = turned off"  # the user's file, lines joined by spaces
 [IO.File]::WriteAllLines("$app\app\glossary.txt", [string[]]("MyWord = Min$([char]0xE9)", "# OffWord = turned off"), [Text.Encoding]::Default)  # saved as ANSI by hand
@@ -51,7 +54,7 @@ Check (Test-Path "$app\app\Profiles\balanced.yaml") "new folders created"
 Check (-not (Test-Path "$app\.update-backup")) "the backup doesn't stay after a good update"
 $g = Lines "$app\app\glossary.txt"
 Check ("$g" -eq "$mine NewWord = New") "glossary keeps the user's lines and adds only new words, not one the user turned off ($g)"
-Check (-not (Test-Path "$app\.update")) "temp folder cleaned"
+Check (-not (Test-Path "$app\.update") -and -not (Test-Path "$app\.update.zip")) "temp folder and download cleaned"
 
 Remove-Item "$app\.update-done"  # written by an install: it must not come back
 $err = Run (Release "2.0.0" $false) "2.0.0"
@@ -60,12 +63,16 @@ $err = Run (Release "1.5.0" $false) "1.5.0"
 Check (-not $err -and "$(Get-Content "$app\version.txt")" -eq "2.0.0" -and -not (Test-Path "$app\.update-done")) "a lower version is never installed ($err)"
 $err = Run (Release "10.0.0" $false) "10.0.0"  # as text, "10.0.0" sorts before "2.0.0"
 Check (-not $err -and "$(Get-Content "$app\version.txt")" -eq "10.0.0") "10.0.0 is newer than 2.0.0 and installs ($err)"
+Remove-Item "$app\.update-done"
+$err = Run (Release "11.0.0" $false) "11.0.0" -held
+Check (-not $err -and "$(Get-Content "$app\.update-done" -ErrorAction SilentlyContinue)" -eq "11.0.0") "a download that can't be deleted yet doesn't fail the update ($err)"
+Remove-Item "$app\.update-done"
 $local = $app  # by its network name: PowerShell's own path of such a folder is no file name for .NET
 $app = "\\localhost\" + $app.Substring(0, 1) + "$" + $app.Substring(2)
 if (Test-Path -LiteralPath $app) {
     [IO.File]::WriteAllLines("$local\app\glossary.txt", [string[]]"MyWord = Mine")
-    $err = Run (Release "11.0.0" $false) "11.0.0"
-    Check (-not $err -and "$(Get-Content "$local\version.txt")" -eq "11.0.0" -and "$(Lines "$local\app\glossary.txt")" -like "MyWord = Mine NewWord*") "an app in a network folder updates ($err)"
+    $err = Run (Release "12.0.0" $false) "12.0.0"
+    Check (-not $err -and "$(Get-Content "$local\version.txt")" -eq "12.0.0" -and "$(Lines "$local\app\glossary.txt")" -like "MyWord = Mine NewWord*") "an app in a network folder updates ($err)"
 } else { "skipped: an app in a network folder (no \\localhost share here)" }
 Remove-Item $t -Recurse -Force
 "ALL PASSED"

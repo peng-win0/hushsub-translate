@@ -14,32 +14,29 @@ if (Installed) { return }
 Remove-Item -LiteralPath ".install-step" -ErrorAction SilentlyContinue
 if (Test-Path -LiteralPath ".install") { Remove-Item -LiteralPath ".install" -Recurse -Force }
 $zip = "engine-download.zip"
+$size = 5122715193  # also in CaptionsApp.ps1, for the progress
 $sha256 = "A0BBD5DD59B5CC1014F473580F07EEBEFFC44309A343EADFD7A5C0935FC25545"
 $urls = "https://eu2.contabostorage.com/bf1a89517e2643359087e5d8219c0c67:projects/whispering/whispering-tiger1.3.20.1_win.zip",
         "https://usc1.contabostorage.com/8fcf133c506f4e688c7ab9ad537b5c18:projects/whispering/whispering-tiger1.3.20.1_win.zip",
         "https://s3.libs.space:9000/projects/whispering/whispering-tiger1.3.20.1_win.zip"  # the engine author's own server, last: port 9000 is blocked on some networks
 $curl, $tar = "$env:SystemRoot\System32\curl.exe", "$env:SystemRoot\System32\tar.exe"  # Windows' own: Git's tar can't unzip
-$downloaded, $blocked = $false, $true
-foreach ($url in $urls) {
-    # retry here, not with curl's --retry: that throws away what the run downloaded, a re-run resumes it (-C -)
-    for ($try = 1; $try -le 5; $try++) {
-        & $curl -L --fail --connect-timeout 30 --speed-limit 1024 --speed-time 60 -C - -s -o $zip $url  # ends on a dead connection (no answer in 30 s, <1 KB/s for 60 s)
-        if ($LASTEXITCODE -notin 18, 28, 56) { break }  # partial file, stalled, connection reset: try again
-        Start-Sleep 5
-    }
-    if ($LASTEXITCODE -eq 0) { $downloaded = $true; break }
-    if ($LASTEXITCODE -ne 6) { $blocked = $false }  # 6 = name lookup failed
+function Save-Log {}  # captions.ps1 has one: Save-File calls it while curl runs
+. "$PSScriptRoot\download.ps1"
+$script:blocked = $false
+Save-File $urls $zip $size {
+    # DNS filters (Cloudflare 1.1.1.1 for Families / WARP, some NextDNS or Pi-hole lists) block the mirrors' host: no name
+    # was found (6) for the first two though the internet works. Trying again is no use then
+    param($codes)
+    $script:blocked = @($codes -eq 6).Count -ge 2 -and (& $curl @(Proxy-Args "https://github.com") -s -o NUL -w "%{http_code}" --max-time 10 https://github.com) -ne "000"
+    $script:blocked
 }
-# DNS filters (Cloudflare 1.1.1.1 for Families / WARP, some NextDNS or Pi-hole lists) answer 0.0.0.0 for the mirrors' host
-$blocked = $blocked -and -not $downloaded -and (& $curl -s -o NUL -w "%{http_code}" --max-time 10 https://github.com) -ne "000"
-# curl also fails when the zip was already complete (nothing left to resume), so the hash decides
+if ([long](Get-Item -LiteralPath $zip -ErrorAction SilentlyContinue).Length -lt $size) {  # the part stays, to resume
+    if ($script:blocked) { throw "Your DNS filter blocks contabostorage.com, where the engine is hosted (Cloudflare WARP / 1.1.1.1 for Families, NextDNS, Pi-hole or antivirus web protection). Allow that site or pause the filter while installing." }
+    throw "Download failed from all 3 mirrors. Check the internet connection."
+}
 Set-Content -LiteralPath ".install-step" -Value "verify"
-$hash = if (Test-Path -LiteralPath $zip) { (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash }
-if ($hash -ne $sha256) {
-    Remove-Item -LiteralPath ".install-step"
-    if ($blocked) { throw "Your DNS filter blocks contabostorage.com, where the engine is hosted (Cloudflare WARP / 1.1.1.1 for Families, NextDNS, Pi-hole or antivirus web protection). Allow that site or pause the filter while installing." }
-    if (-not $downloaded) { throw "Download failed from all 3 mirrors. Check the internet connection." }  # keep the part to resume
-    Remove-Item -LiteralPath $zip
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha256) {
+    Remove-Item -LiteralPath ".install-step", $zip
     throw "The download was damaged and has been deleted."
 }
 if (Installed) {  # back while this downloaded (allowed in the antivirus): keep that one

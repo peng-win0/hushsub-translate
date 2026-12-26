@@ -74,8 +74,8 @@ what was said. Most reports match one of the README's troubleshooting entries.
 
 ## A new engine or model
 
-- **Engine:** change the mirrors and `$sha256` (the SHA-256 of the engine's ZIP) in `app/install.ps1`. Then try each
-  mode on a PC with an NVIDIA card and on one without.
+- **Engine:** change the mirrors, `$size` and `$sha256` (of the engine's ZIP) in `app/install.ps1`, and the size in
+  `CaptionsApp.ps1` (a test compares the two). Then try each mode on a PC with an NVIDIA card and on one without.
   - Check that the plugin's hooks (`init`, `stt`, `stt_intermediate`, `stt_caption`, `streaming_caption_text`,
     `on_enable`, `on_disable`) still exist, and the profile keys that `app/captions.ps1` and `CaptionsApp.ps1` write.
   - Run `node bench/osv.mjs` (it sends only package names and versions to OSV.dev) and update the counts in

@@ -200,6 +200,7 @@ foreach ($p in Get-ChildItem -LiteralPath "$PSScriptRoot\..\app\Profiles" -Filte
 # mirror when one lacks it, and is unpacked
 $fn = $cap.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Get-Model" }, $true)
 Invoke-Expression $fn.Extent.Text
+. "$PSScriptRoot\..\app\download.ps1"
 function Save-Log {}
 function Write-Host {}
 $work = Join-Path ([IO.Path]::GetTempPath()) "test_compat_download"
@@ -448,15 +449,17 @@ foreach ($case in @("paused", $false, $null, $true, "", $false, $false, "", $tru
                   @("unpacked, cleaning up", $true, $true, $true, "unpack", $false, $false, "", $true), @("cleaning up under captions", $true, $true, $true, "unpack", $true, $true, "", $true),
                   @("cleaning up its folder", $true, $true, $false, "", $false, $false, "", $false), @("done", $true, $false, $false, "", $false, $false, "start", $false),
                   @("done, with captions open", $true, $false, $false, "", $true, $true, "", $false), @("back while it downloads", $true, $true, $true, "", $false, $false, "stop start", $true),
+                  @("back before a byte came", $true, $true, $false, "", $false, $false, "stop start", $false),
                   @("back, its .exe alone", "alone", $true, $true, "", $false, $false, "", $true), @("back, captions started by hand", $true, $true, $true, "", $true, $true, "stop ", $false),
                   @("back, its captions loading", $true, $null, $true, "", $true, $false, "", $true), @("back, its captions on", $true, $null, $true, "", $true, $true, "", $false),
                   @("gone again under captions", "gone", $null, $true, "", $true, $true, "", $true), @("back after a pause, ready once", $true, $null, $true, "", $false, $true, "", $true)) {
     $name, $there, $runs, $zipThere, $at, $isOpen, $ready, $want, $stays = $case
-    Remove-Item -LiteralPath audioWhisper, engine-download.zip, .install-step, .install-error.txt, .captions-ready -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath audioWhisper, engine-download.zip, .install, .install-step, .install-error.txt, .captions-ready -Recurse -Force -ErrorAction SilentlyContinue
     if ($there -and "alone" -ne $there) { $null = New-Item -ItemType Directory audioWhisper\_internal }  # its libraries
     if ($there -and "gone" -ne $there) { $null = New-Item -ItemType File audioWhisper\audioWhisper.exe -Force }
     if ($zipThere) { Set-Content -LiteralPath engine-download.zip, .install-error.txt -Value "x" }
     if ($at) { Set-Content -LiteralPath .install-step -Value $at }
+    if ($name -like "*cleaning up*") { $null = New-Item -ItemType Directory .install }
     if ($ready) { Set-Content -LiteralPath .captions-ready -Value "" }
     $script:installer = if ($null -ne $runs) { [pscustomobject]@{ HasExited = -not $runs } }
     $script:did = ""
@@ -470,9 +473,91 @@ foreach ($case in @("paused", $false, $null, $true, "", $false, $false, "", $tru
     . $lines
     if ($script:did -ne $want) { Fail "install ${name}: captions start again after Stop" }
 }
+"status ok"
+
+# a download outlasts a dropped connection: a stand-in for curl plays each run as "exit code:bytes" (the last one again
+# and again), a stand-in for the waits adds them up
+function Start-Sleep($Seconds) { $script:slept += $Seconds }
+function Start-Process($FilePath, [switch]$NoNewWindow, [switch]$PassThru, $ArgumentList) {
+    $code, $bytes = $script:plan[[Math]::Min($script:runs, $script:plan.Count - 1)].Split(":")
+    $script:runs++
+    $script:asked += [regex]::Match($ArgumentList, 'https://(\w)[^"]*"$').Groups[1].Value
+    $script:line = $ArgumentList
+    [IO.File]::AppendAllText("$work\app\part", "x" * $bytes)
+    New-Object psobject -Property @{ ExitCode = [int]$code; Handle = 0 } | Add-Member ScriptMethod WaitForExit { $true } -PassThru
+}
+$off = @("6:0") * 14  # 7 rounds of both mirrors without a connection
+foreach ($case in @(@("a drop, then 2 rounds offline", @("56:4", "56:0", "6:0", "6:0", "6:0", "0:6"), "aababa", 35, 10),
+                    @("no connection at all", @("7:0"), ("ab" * 8), 280, 0), @("no such file", @("22:0"), "ab", 0, 0),
+                    @("a full disk", @("23:0", "6:0"), "ab", 0, 0), @("a mirror that keeps dropping", (@("56:1") * 5 + "0:5"), "aaaaab", 25, 10),
+                    @("data starts the wait again", ($off + "56:4" + $off + "0:6"), (("ab" * 7) + "a" + ("ab" * 7) + "a"), 565, 10))) {
+    [IO.File]::WriteAllText("$work\app\part", "")
+    $script:plan, $script:runs, $script:asked, $script:slept = $case[1], 0, "", 0
+    Save-File "https://a.example/f", "https://b.example/f" "$work\app\part" 10
+    $got = "$script:asked $script:slept s $((Get-Item -LiteralPath "$work\app\part").Length) bytes"
+    if ($got -cne "$($case[2]) $($case[3]) s $($case[4]) bytes") { Fail "download, $($case[0]): $got" }
+}
+$script:plan, $script:runs, $script:asked = @("6:0"), 0, ""
+[IO.File]::WriteAllText("$work\app\part", "")
+Save-File "https://a.example/f", "https://b.example/f" "$work\app\part" 10 { param($codes) "$codes" -eq "6 6" }
+if ($script:asked -ne "ab") { Fail "a download told to stop asked $script:asked" }
+# through Windows' proxy when one is set for that address, else directly.
+$was = [Net.WebRequest]::DefaultWebProxy
+$proxy = New-Object Net.WebProxy "http://127.0.0.1:8899", $true, ([string[]]"b\.example")
+[Net.WebRequest]::DefaultWebProxy = $proxy
+$script:plan = @("22:0"); $lines = foreach ($u in "https://a.example/f", "https://b.example/f") { Save-File $u "$work\app\part" 10; $script:line }
+[Net.WebRequest]::DefaultWebProxy = $was
+if ($lines[0] -notlike "* --proxy http://127.0.0.1:8899/ -o *") { Fail "the proxy isn't used: $($lines[0])" }
+if ($lines[1] -like "*--proxy*") { Fail "the proxy is used for an address it isn't for: $($lines[1])" }
+# the updater has its own copy, to work alone
+$same = foreach ($f in "download", "update") { [regex]::Match([IO.File]::ReadAllText("$PSScriptRoot\..\app\$f.ps1").Replace("`r", ""), '(?s)function Proxy-Args.+?\n}\n').Value }
+if (-not $same[0] -or $same[0] -cne $same[1]) { Fail "update.ps1's Proxy-Args isn't download.ps1's" }
+# without the GPU files captions can start, so those get one round: not minutes of waiting at every offline Start
+foreach ($case in @(@($runner, 1), @($whisperSmall, 16))) {
+    $script:plan, $script:runs = @("6:0"), 0
+    $got = Get-Model $case[0]
+    if ($got -ne "Download failed" -or $script:runs -ne $case[1]) { Fail "offline, the $($case[0].Label): $got after $script:runs tries" }
+}
+"dropped connections ok"
+
+# AMD/Intel mode: without its GPU files captions start all the same (Whisper on the processor); without another, they don't
+$loop = $cap.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.ForEachStatementAst] -and "$($_.Variable)" -eq '$m' }
+$profileName = "vulkan"; $speech = $whisperSmall, $runner, $whisperGgml
+foreach ($case in @(@("GPU speech recognition program", $false), @("speech recognition (GPU)", $false), @("speech recognition (small)", $true), @("translator (NLLB-600M)", $true))) {
+    $downloadFailed = $false
+    function Get-Model($m) { $script:last = $m.Label; if ($m.Label -eq $case[0]) { "Download failed" } }
+    . ([scriptblock]::Create($loop.Extent.Text))
+    if ($downloadFailed -ne $case[1] -or (Test-Path -LiteralPath .captions-failed) -ne $case[1]) { Fail "without the $($case[0]): failed $downloadFailed" }
+    if (-not $case[1] -and $script:last -ne "translator (NLLB-600M)") { Fail "without the $($case[0]) the downloads end at the $script:last" }
+    Remove-Item -LiteralPath .captions-failed -ErrorAction SilentlyContinue
+}
+"GPU files ok"
+
+# install.ps1 with stand-ins for curl: a short file is kept to resume, a DNS filter (two mirrors' name not found, yet the
+# internet works) is named at once and anything else waited out, and the size is the one the app shows progress for
+$null = New-Item -ItemType Directory "$work\inst\app"
+Copy-Item -LiteralPath "$PSScriptRoot\..\app\install.ps1" "$work\inst\app"
+foreach ($case in @(@("a DNS filter", "6,6,6", "200", "Your DNS filter blocks*", 3), @("a DNS filter and a blocked port", "6,6,28", "200", "Your DNS filter blocks*", 3),
+                   @("offline", "6,6,6", "000", "Download failed from all 3 mirrors*", 24), @("one name not found", "6,7,7", "200", "Download failed from all 3 mirrors*", 24))) {
+    [IO.File]::WriteAllText("$work\inst\engine-download.zip", "part")
+    [IO.File]::WriteAllText("$work\inst\app\download.ps1", [IO.File]::ReadAllText("$PSScriptRoot\..\app\download.ps1") + "
+        function Start-Sleep {}
+        function Fake-Curl { '$($case[2])' }
+        `$curl = 'Fake-Curl'
+        function Start-Process {
+            `$script:n++; [IO.File]::WriteAllText(`"`$top\tries`", `"`$size `$script:n`")
+            New-Object psobject -Property @{ ExitCode = ($($case[1]))[(`$script:n - 1) % 3]; Handle = 0 } | Add-Member ScriptMethod WaitForExit { `$true } -PassThru
+        }")
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$work\inst\app\install.ps1"
+    $why = "$(Get-Content -LiteralPath "$work\inst\.install-error.txt" -ErrorAction SilentlyContinue)"
+    $size, $tries = [IO.File]::ReadAllText("$work\inst\tries").Split(" ")
+    if ($why -notlike $case[3] -or $tries -ne $case[4]) { Fail "install, $($case[0]): $tries tries, then: $why" }
+    if (-not (Test-Path -LiteralPath "$work\inst\engine-download.zip") -or (Test-Path -LiteralPath "$work\inst\.install-step")) { Fail "a short engine download isn't kept: $(Get-ChildItem -LiteralPath "$work\inst" -Name)" }
+}
+if (-not $ast.Extent.Text.Contains("`$zip.Length, $size }")) { Fail "install.ps1 downloads $size bytes, not what the app shows" }
 Pop-Location
 Remove-Item -LiteralPath $work -Recurse -Force
-"status ok"
+"install ok"
 
 # Shortcuts: the app's own lines, on folders in %TEMP% (never the real Desktop, Start menu or taskbar). A Desktop that is
 # gone, or a shortcut that can't be saved, must not keep the app from opening

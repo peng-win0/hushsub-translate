@@ -219,6 +219,7 @@ instead of waiting for the engine's full pause. The engine uses that result if n
 | `CaptionsApp.ps1` | The app window. |
 | `Plugins/` | The plugin above. The engine loads it from here. |
 | `app/launcher.cs` | Source of `Hushsub Translate.exe`. The app builds it on its first start, and again when an update raises its `AssemblyVersion`. The .exe runs `CaptionsApp.ps1` inside itself, so Windows shows Hushsub Translate, not PowerShell. |
+| `app/download.ps1` | Downloads with Windows' curl for the two scripts below: resumes, waits out a dropped connection, uses Windows' proxy setting. |
 | `app/install.ps1` | Downloads and checks the engine. |
 | `app/captions.ps1` | Runs the engine: downloads the mode's models, waits for the browser, speakers or microphone, and restarts the engine after a crash. |
 | `app/update.ps1` | Installs a newer GitHub release (`version.txt`) after checking its version and scripts. |
