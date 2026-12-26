@@ -87,6 +87,10 @@ Set-Content -LiteralPath "$PSScriptRoot\.update-latest" -Value "99.0.0"
 if ($script:stopping) { throw "a newer version closed the paused engine though no update installs" }
 if ($updateButton.Content -ne "Update now" -or -not $updateButton.IsEnabled) { throw "Update now can't be pressed while the engine only waits paused" }
 if ($updateText.Text -ne "Version 99.0.0 is available.") { throw "with auto-update off the window says: $($updateText.Text)" }
+$appTabButton = $win.FindName("AppTabButton")
+if ($appTabButton.Content -ne "App (update)") { throw "with auto-update off the first page doesn't say a newer version waits: $($appTabButton.Content)" }
+$script:managed = $true; & $tick; $managedTab = $appTabButton.Content; $script:managed = $false
+if ($managedTab -ne "App") { throw "updates are the organization's, yet the tab says $managedTab" }
 Remove-Item -LiteralPath "$PSScriptRoot\.captions-paused"
 & $tick
 if ($updateButton.IsEnabled) { throw "Update now can be pressed under running captions" }
@@ -94,6 +98,7 @@ Set-Content -LiteralPath "$PSScriptRoot\.captions-paused" -Value ""
 $autoUpdate.IsChecked = $true
 & $tick
 if (-not $script:stopping) { throw "auto-update left the paused engine open: the newer version never installs" }
+if ($appTabButton.Content -ne "App") { throw "auto-update installs it by itself, yet the tab says $($appTabButton.Content)" }
 if ($script:updateRan) { throw "auto-update began with the engine still open" }
 $autoUpdate.IsChecked = $false; $script:stopping = $null
 & $pressUpdate

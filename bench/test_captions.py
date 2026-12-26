@@ -18,7 +18,7 @@ assert lines == ["Now Come on this is", "my specialty"], lines
 f = ["Now", "Come on", "This is my specialty, the dribbling kick."]
 lines, a = roll(f, "", a)
 assert lines == ["my specialty, the", "dribbling kick."], lines  # scrolled up; earlier breaks kept
-assert a == (f[2], 2), a
+assert a == (f[2], f[2].index("my")), a                     # the letter the top row starts at
 lines, a = roll(f[1:], "", a)                               # an old final expiring doesn't move the lines
 assert lines == ["my specialty, the", "dribbling kick."], lines
 lines, a = roll(f[1:], "Let's go", a)                       # new speech scrolls one line up
@@ -28,6 +28,36 @@ assert len(lines) == 2 and lines[-1].endswith("going on"), lines  # live text lo
 lines, a = roll([], "", None)
 assert lines == [] and a is None
 print("roll-up ok")
+
+# Japanese, Chinese and Thai write a sentence without spaces: one "word", often wider than the window. It goes over
+# rows that fit, with every letter on them and no space added
+said = "今日はとても天気がいいので、みんなで近くの公園まで散歩に行きました。"
+lines, a = roll([said], "", None)
+assert "".join(lines) == said and max(map(len, lines)) <= 20, f"a line without spaces: {lines}"
+long = "昨日の夜は友だちと駅前の店で晩ご飯を食べてから、映画を見に行って、終電で家に帰りました。"
+kept, a = roll([long], "", None)
+assert len(kept) == 2 and long.endswith("".join(kept)), f"three rows: {kept}"  # its end, as in English
+assert a[0] == long and long[a[1]:].startswith(kept[0]), f"the anchor isn't where the top row starts: {a}"
+lines, a = roll([long, "はい。"], "", a)
+assert lines == [kept[0], kept[1] + " はい。"], f"the next line moved the rows on screen: {lines}"
+lines, _ = sdp.roll_up([long], "", a, 9, 12, measure)          # a larger font: on from the same letter
+assert "".join(lines) == long[a[1]:] and max(map(len, lines)) <= 12, f"a larger font: {lines}"
+full = {rows[0] for n in range(1, 40) for rows in [roll([], long[:n], None)[0]] if len(rows) == 2}
+assert len(full) == 1, f"live text, letter by letter, changed a full row: {full}"
+lines, _ = sdp.roll_up(["x" * 50 + " end"], "", None, 9, 20, measure)
+assert lines == ["x" * 20, "x" * 20, "x" * 10 + " end"], f"an endless Latin word: {lines}"
+lines, _ = sdp.roll_up(["広い字"], "", None, 9, 1, lambda t: 2 * len(t))
+assert lines == list("広い字"), f"a font wider than the window: {lines}"
+# Where a row may end (|): not before end punctuation, a small letter or a mark, not after an opening bracket or a sign
+# that belongs to the next letter, not inside an English word or a number, unless half the row would stay empty
+ah, k, kh, lao, my = "あ", "ก", "ក", "ກ", "က"
+for want in (ah * 19 + "|い。そ", ah * 19 + "|い」そ", ah * 19 + "|い”そ", ah * 19 + "|カーで", ah * 19 + "|あっとね",
+             ah * 19 + "|「はい」", ah * 19 + "|“はい”", ah * 18 + "|iPhoneです", ah * 17 + "|2026年です",
+             "今" + "x" * 19 + "|" + "x" * 11, k * 19 + "|กาน้ำ", k * 19 + "|ไทย", k * 19 + "|ที่ดี", kh * 18 + "|ក្តា",
+             lao * 19 + "|ກາກ", lao * 19 + "|ໄກ", my * 18 + "|က္က"):
+    lines, _ = sdp.roll_up([want.replace("|", "")], "", None, 9, 20, measure)
+    assert "|".join(lines) == want, f"a row ends in the wrong place: {'|'.join(lines)}, not {want}"
+print("no spaces ok")
 
 # Right-to-left lines are drawn piece by piece in shown order: words reversed, end punctuation on their left, vowel
 # marks kept on their letter; other lines are one piece

@@ -32,7 +32,9 @@ if ($PSScriptRoot -like "$([IO.Path]::GetTempPath())*") {  # opened inside the Z
         $null = New-Item -ItemType File "$target\.install-now" -Force  # the double-click was the Install press too: one click to captions
     } else {  # its updater may be the part that fails (1.8.0's, for some user names): a newer ZIP brings its own
         try { if ([version]"$(Get-Content -LiteralPath version.txt)" -gt [version]"$(Get-Content -LiteralPath "$target\version.txt")") {
-            Copy-Item -LiteralPath "app\update.ps1" -Destination "$target\app\update.ps1" -Force } } catch {}
+            Copy-Item -LiteralPath "app\update.ps1" -Destination "$target\app\update.ps1" -Force
+            # with automatic updates off nothing else tells the installed app: its App tab then offers Update now
+            Set-Content -LiteralPath "$target\.update-latest" -Value ("$(Get-Content -LiteralPath version.txt)".Trim()) } } catch {}
     }
     $exe = "$target\Hushsub Translate.exe"
     if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe }
@@ -1782,6 +1784,8 @@ $tick = {
         elseif ($latest) { "Version $version is up to date." }
         else { "Version $version." }
     $updateButton.Content = if ($newer) { "Update now" } else { "Check for updates" }
+    # with auto-update off a newer version waits for that button, so the first page says so too
+    $win.FindName("AppTabButton").Content = if ($newer -and -not $autoUpdate.IsChecked -and -not $script:managed) { "App (update)" } else { "App" }
     # Update now: also while the engine only waits paused (the press closes it); not twice, and not under running captions
     $updateButton.IsEnabled = -not $updating -and -not ($newer -and ($script:updateNow -or ($busy -and -not $paused)))
 }
