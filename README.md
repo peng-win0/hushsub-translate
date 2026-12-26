@@ -83,12 +83,12 @@ down if another app needs the memory. Most people can leave it on Auto.
 | Mode | Delay | Graphics memory | Translation |
 |---|---|---|---|
 | Accurate | about 1.5 s | 6.3 GB | Polished (MiLMMT-46-4B) |
-| Balanced | about 0.6 s | 3.9 GB | Good (MiLMMT-46-1B). Auto's pick on 8 GB cards. |
-| Fast | about 1 s | 3.2 GB | LFM2 for Japanese and English, NLLB for the rest. Auto's pick on 6 GB cards. |
-| Lite | about 0.6 s | 2.7 GB | Basic (NLLB-600M). Auto's pick on 4 GB cards. |
-| CPU | about 1.2 s | none | Basic (NLLB-600M). Its speech recognition, Whisper small, misses more words. |
+| Balanced | about 1 s | 3.9 GB | Good (MiLMMT-46-1B). Auto's pick on 8 GB cards. |
+| Fast | about 1.4 s | 3.2 GB | LFM2 for Japanese and English, NLLB for the rest. Auto's pick on 6 GB cards. |
+| Lite | about 0.8 s | 2.7 GB | Basic (NLLB-600M). Auto's pick on 4 GB cards. |
+| CPU | about 1.3 s | none | Basic (NLLB-600M). Its speech recognition, Whisper small, misses more words. |
 
-Delay is how long after speech the caption shows, measured on an RTX 4060 Laptop.
+Delay is how long after speech the caption shows, measured on an RTX 4060 Laptop with the Live line off.
 
 For work, use Balanced or Accurate. Fast, Lite and CPU use NLLB, which is licensed for non-commercial use only.
 

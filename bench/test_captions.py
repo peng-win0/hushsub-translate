@@ -249,6 +249,12 @@ sys.modules["settings"] = types.SimpleNamespace(GetOption=lambda name: "cpu" if 
 for draft in ("今日は", "今日は天気", "今日は天気です"):  # CJK on CPU: only what two drafts agree on
     p.stt_intermediate(draft, {"text": draft})
 assert [t for t, _, _ in shown[-2:]] == ["今日は", "今日は天気"], shown
+p.stt("", {})
+p.cc_live = False  # Live line off: the hidden drafts go whole, once each, as only an exact match is reused
+for draft in ("今日は", "今日は天気です", "Look at the cat", "Look at the cat"):
+    p.stt_intermediate(draft, {"text": draft})
+assert shown[-3:] == [(t, t, False) for t in ("今日は", "今日は天気です", "Look at the cat")], f"hidden drafts: {shown[-4:]}"
+p.cc_live = True
 del sys.modules["settings"]
 p.stt("Let's look at the cats.", {"text": "Let's look at the cats."})
 assert shown[-1] == ("Let's look at the cats.", "Let's look at the cats.", True), shown
