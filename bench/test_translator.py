@@ -20,6 +20,10 @@ for line in ("今日は天気がいいですね。|散歩に行きませんか�
              "We work for the U.S. Army in Japan.| It is a good place.", "We thank Dr. Smith for this.", "It costs 3.50 now.",
              "Das Treffen ist am 3. Oktober in Berlin.", "They won the match 3-1.| First we eat lunch.",
              "Die Dra. López war auf dem Mt. Fuji, Nr. 5 und No. 1 hier.", "I think... we should go home now.",
+             "We met Capt. Smith, Sgt. Jones, Lt. Brown, Col. Grey, Gov. Hall and Rev. Martin Dale.",
+             "Vi ses kl. 8 vid bron, sade hon.", "Het is nr. 5 van ca. 30 huizen hier.",
+             "Tôi rất thích nghe dân ca.| Bạn có thích không?",         # "ca", "Gen" also end a sentence
+             "Das liegt an einem einzigen Gen.| Es wird vererbt.",
              "That was fun!| Shall we go again?| I would like that…| Really."):  # | is where it is cut
     got = "|".join(sdp.sentences(line.replace("|", "")))
     assert got == re.sub(r"\|\s", "|", line), f"sentences: {got}, not {line}"

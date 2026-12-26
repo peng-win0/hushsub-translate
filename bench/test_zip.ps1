@@ -47,6 +47,10 @@ foreach ($case in @("9.0.0", "10.0.0", $true), @("10.0.0", "10.0.0", $false), @(
     Open-Zip
     $new = "$(Get-Content -LiteralPath "$target\app\update.ps1" -TotalCount 1)" -ne "# the installed one"
     if ($new -ne $case[2]) { Fail "$($case[0]) opened from the ZIP of $($case[1]): updater replaced: $new" }
+    # with automatic updates off nothing else tells the installed app of the newer version it was opened from
+    $told = "$(Get-Content -LiteralPath "$target\.update-latest" -ErrorAction SilentlyContinue)"
+    if ($told -ne $(if ($case[2]) { $case[1] } else { "" })) { Fail "$($case[0]) opened from the ZIP of $($case[1]): it was told of version '$told'" }
+    Remove-Item -LiteralPath "$target\.update-latest" -ErrorAction SilentlyContinue
 }
 "updater from a newer ZIP ok"
 
