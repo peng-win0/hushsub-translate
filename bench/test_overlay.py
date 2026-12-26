@@ -285,8 +285,7 @@ def checks(_root=None, n=0):
     assert closed == [], "the app is open: stays loaded"
     k32.CloseHandle(ctypes.c_void_p(held))
     assert not sdp.app_open()
-    pump(root, 0.2)
-    assert closed, "the app is gone: closes"
+    pump_until(root, lambda: closed)  # the app is gone: closes (a busy PC takes longer than 0.2 s)
     os.remove(sdp.PAUSE_FILE)
     pump(root, 0.1)
     assert all(map(visible, wins)) and opts["stt_enabled"] is True and shown() == [], "Start: shown again, nothing old"

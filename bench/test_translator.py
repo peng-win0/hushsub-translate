@@ -464,6 +464,30 @@ wait(lambda: 9 in finals)
 assert (t.srcs["D"], t.srcs["E"], t.srcs["F"]) == ("jpn_Jpan", "jpn_Jpan", "kor_Hang"), t.srcs
 
 
+order = []
+a = Stub(None, lambda s, x: order.append((s, x)), None, upgrade=False)
+a.glossary_file = gpath
+a.submit(1, "N1", True, JA); a.submit(2, "[AWS]", True, sdp.AS_SAID)    # not translated, but after the line before it
+wait(lambda: len(order) == 2)
+assert order == [(1, "T:N1"), (2, "[AWS]")] and "[AWS]" not in a.calls, (order, a.calls)
+
+
+class Big(Stub):  # a good pass that takes any language
+    def _load_milmmt(self, big=False, threads=None):
+        return object()
+
+    def _milmmt_translate(self, text, src, trg=None, model=None):
+        return "B:" + text
+
+
+order = []
+a = Big(None, None, lambda s, x: order.append((s, x)), upgrade=True, upgrade_model="milmmt4b")
+wait(lambda: a.good_ready)
+a.submit(1, "N2", True, JA); a.submit(2, "[music]", True, sdp.AS_SAID)
+wait(lambda: len(order) == 2)
+assert order == [(1, "B:N2"), (2, "[music]")], f"a line shown as said was translated: {order}"
+
+
 class NoFast(Stub):  # the fast translator failed to load; LFM2 (Japanese<->English only) re-translates finals
     def _fast_translate(self, text, src):
         return None
@@ -492,6 +516,7 @@ class Both(Stub):  # Fast mode: NLLB, then LFM2 for Japanese<->English; only one
 
 early, ups = {}, []
 f = Both(None, lambda s, x: early.__setitem__(s, x), lambda old, x: ups.append((old, x)), upgrade=True)
+wait(lambda: f.good_ready)
 f.submit(1, "R", True, JA); f.submit(2, "S", True, "kor_Hang")    # Korean: LFM2 can't, the fast text shows
 wait(lambda: len(ups) == 2)
 assert early == {} and ups == [(1, "L:R"), (2, "T:S")], (early, ups)
@@ -539,13 +564,45 @@ def queued(translator):
         return len(translator.upgrades)
 
 
-def outrun(fast_works):
+loading, ups = threading.Event(), []
+
+
+class Downloads(Quick):
+    def _load_lfm2(self):
+        loading.wait(20)
+        return object()
+
+    def _fast_translate(self, text, src):
+        return "" if text == "V0" else super()._fast_translate(text, src)
+
+
+d = Downloads(None, None, lambda seq, x: ups.append((seq, x)), upgrade=True)
+d.submit(1, "V1", True, JA)
+time.sleep(0.5)
+assert ups == [(1, "T:V1")], f"a line waits for a good pass that is still downloading: {ups}"
+d.submit(2, "V0", True, JA)
+time.sleep(0.5)
+assert len(ups) == 1, f"a line with an empty first translation shows as nothing: {ups}"
+held = []
+h = Downloads(None, None, lambda seq, x: held.append((seq, x)), upgrade=True)
+h.submit(1, "V0", True, JA)
+h.submit(2, "V1", True, JA)
+time.sleep(0.5)
+assert held == [(1, "V0"), (2, "T:V1")], f"a line with no first translation holds back the next ones: {held}"
+loading.set()
+wait(lambda: d.good_ready)
+d.submit(3, "V2", True, JA)
+wait(lambda: len(ups) == 3)
+assert ups[1:] == [(2, "L:V0"), (3, "L:V2")], ups
+
+
+def outrun(fast):
     """Speech outruns the good pass: it still holds line 1 while lines 2 to 4 pass the fast worker."""
     holding, release, order = threading.Event(), threading.Event(), []
 
     class Behind(Quick):
         def _fast_translate(self, text, src):
-            return "T:" + text if fast_works else None
+            return "T:" + text if fast else fast
 
         def _lfm2_translate(self, text, trg):
             if text == "W1":
@@ -554,6 +611,7 @@ def outrun(fast_works):
             return "L:" + text
 
     s = Behind(None, None, lambda seq, x: order.append((seq, x)), upgrade=True)
+    wait(lambda: s.good_ready)
     s.submit(1, "W1", True, JA)
     assert holding.wait(5), "the good pass never took line 1"
     for i in (2, 3, 4):
@@ -567,8 +625,9 @@ def outrun(fast_works):
 
 got = outrun(True)  # in order, and caught up: line 2 had two more behind it, so it shows its fast text
 assert got == [(1, "L:W1"), (2, "T:W2"), (3, "L:W3"), (4, "L:W4")], f"out of order, or not caught up: {got}"
-got = outrun(False)  # no fast text to fall back on: every line still gets the good pass
-assert got == [(1, "L:W1"), (2, "L:W2"), (3, "L:W3"), (4, "L:W4")], f"no fast text, but no good pass: {got}"
+for none in (None, ""):  # no fast text to fall back on: every line still gets the good pass
+    got = outrun(none)
+    assert got == [(1, "L:W1"), (2, "L:W2"), (3, "L:W3"), (4, "L:W4")], f"no fast text, but no good pass: {got}"
 
 
 def late_line_first(loads):
@@ -587,6 +646,7 @@ def late_line_first(loads):
         seen.append(seq)
 
     late = Loading(None, None, show, upgrade=True)
+    late.good_ready = True  # as if between two lines: only then do lines queue up behind one that shows
     for i in (1, 2, 3):
         late.submit(i, f"X{i}", True, JA)  # the third one makes line 1 late: it shows its fast text
     assert in_show.wait(5), "line 1 never showed"
@@ -605,6 +665,9 @@ def gave_up_with_lines_waiting():
     failing, in_show, go, seen = threading.Event(), threading.Event(), threading.Event(), []
 
     class Fails(Quick):
+        def _fast_translate(self, text, src):
+            return None if text == "Z1" else "T:" + text
+
         def _load_lfm2(self):
             failing.wait(5)
             return None
@@ -616,6 +679,7 @@ def gave_up_with_lines_waiting():
         seen.append(seq)
 
     g = Fails(None, show, show, upgrade=True)
+    g.good_ready = True  # as if loaded: only then do two lines wait
     g.submit(1, "Z1", True, JA); g.submit(2, "Z2", True, JA)
     wait(lambda: queued(g) == 2)
     failing.set()
@@ -676,6 +740,7 @@ try:
     p.submit(3, "fine", True, JA)
     wait(lambda: len(one) == 2)
     q = Leaks(None, None, show_leaks(two), upgrade=True)
+    wait(lambda: q.good_ready)
     q.submit(1, "hidden goodfail", True, JA)  # the good pass fails: the fast text shows
     wait(lambda: two)
     q.submit(2, "hidden showfail", True, JA)  # the display fails (_show_queued)

@@ -641,15 +641,15 @@ def sentences(text):
 
 def tidy_english(text):
     """LFM2 sometimes answers in lowercase or with a subtitle dash ('- i know.'); fix that."""
-    text = re.sub(r"^[\s\-–—]+", "", text or "")
+    text = re.sub(r"^(?:\s|[-–—](?!\d))+", "", text or "")  # not the minus of "-5 degrees"
     text = re.sub(r"\bi\b", "I", text)
     return text[:1].upper() + text[1:]
 
 
 # "uh"/"uhm" as a word: a filler in every caption language that writes it (not "um": Portuguese "one")
 _UH = re.compile(r"(?:,\s*)?(?<!-)\b[Uu]h+m?\b(?=[\s,.!?]|$)")  # not the end of "uh-uh" ("no")
-# A space before punctuation, or punctuation in front of a line; not the point of ".5" or ".NET"
-_STRAY = re.compile(r"^(?:[,.](?!\d|[A-Z]{2})|[-–—](?=\s))\s*|\s+(?=[,.!?](?!\d|[A-Z]{2}))")
+# A space before punctuation, or punctuation in front of a line; not the point of ".5" or ".NET", nor "...and then"
+_STRAY = re.compile(r"^(?:[,.](?![\d.]|[A-Z]{2})|[-–—](?=\s))\s*|\s+(?=[,.!?](?!\d|[A-Z]{2}))")
 
 
 def collapse_repeats(text):
@@ -1010,6 +1010,9 @@ class LlamaRunner(Runner):
         return tidy_english(out) if trg == "eng_Latn" else out
 
 
+AS_SAID = "as said"  # submit()'s src for a finished line that isn't translated: it only waits its turn
+
+
 class PluginTranslator:
     """Translates inside the plugin when the engine sends untranslated text (profile `txt_translate: false`).
 
@@ -1031,6 +1034,8 @@ class PluginTranslator:
         self.fast_model = fast_model or "milmmt"  # milmmt (bfloat16, 2.3 GB) | milmmt_int8 (0.9 GB, a bit slower) | milmmt4b | nllb | lfm2_vulkan
         self.milmmt = None  # MiLMMT CTranslate2 (tokenizer, generator)
         self.upgrade = upgrade
+        self.ready = False  # the fast pass has loaded, or failed to: lines are being taken
+        self.good_ready = False  # the good pass has loaded: until then no line waits for it that has a fast text
         self.upgrade_model = upgrade_model or "lfm2"  # lfm2 | milmmt4b
         self.cv = threading.Condition()
         # each line carries its source language from submit(): with spoken "Auto" it can change from line to line
@@ -1055,7 +1060,8 @@ class PluginTranslator:
             threading.Thread(target=self._good_loop, daemon=True).start()
 
     def submit(self, seq, text, final, src):
-        text = your_words(self, text)
+        if src != AS_SAID:
+            text = your_words(self, text)
         with self.cv:
             if final:
                 self.finals.append((seq, text, src))
@@ -1247,6 +1253,7 @@ class PluginTranslator:
         if self.fast or self.milmmt:
             name = "MiLMMT" if self.milmmt else "NLLB"
             print(f"SubtitleDisplayPlugin: live-line translator ({name}) ready ({time.time() - started:.0f} s)")
+        self.ready = True
         if self.milmmt:
             # MiLMMT (~0.3 s) runs two workers: finals get their own, so they never queue behind a draft.
             threading.Thread(target=self._work_loop, args=(True, False), daemon=True).start()
@@ -1279,7 +1286,7 @@ class PluginTranslator:
                 self.draft, self.inflight = None, (text, src)
             while final and self.inflight == (text, src):
                 self.cv.wait()  # the draft worker is translating this exact text: reuse it, don't run it twice
-            out = self.recent.get((text, src))  # a draft too: Whisper often goes back to an earlier wording
+            out = text if src == AS_SAID else self.recent.get((text, src))  # a draft too: Whisper often goes back to an earlier wording
         if out is None:
             try:
                 started = time.time()
@@ -1303,8 +1310,12 @@ class PluginTranslator:
                     self.upgrades.append((seq, out, text, src))
                     # Falling behind: older finals show their fast text (never skip one that has none). Not while
                     # another thread holds an earlier line: these would show above it (_good_loop catches up then).
-                    while not self.showing and len(self.upgrades) > 2 and self.upgrades[0][1] is not None:
-                        late.append(self.upgrades.popleft()[:2])
+                    # All of them while the good pass still loads or downloads (0.7 GB on Fast mode's first start);
+                    # a line without a fast text then waits only until the next line, which it would hold back.
+                    while not self.showing and len(self.upgrades) > 2 * self.good_ready and (
+                            self.upgrades[0][1] or not self.good_ready and len(self.upgrades) > 1):
+                        first = self.upgrades.popleft()
+                        late.append((first[0], first[1] or first[2]))
                     if late:
                         self.showing = True
                     self.cv.notify_all()
@@ -1372,15 +1383,17 @@ class PluginTranslator:
             print(f"SubtitleDisplayPlugin: final-line translator ready ({time.time() - started:.0f} s)")
         except Exception:
             traceback.print_exc()
+        with self.cv:
+            self.good_ready = True
         while True:
             with self.cv:
                 while not self.upgrades or self.showing:
                     self.cv.wait()
                 seq, fast_text, text, src = self.upgrades.popleft()
                 self.showing = True  # until this line shows, the fast worker shows none of the later ones
-                behind = len(self.upgrades) >= 2 and fast_text is not None  # falling behind: its fast text will do
+                behind = len(self.upgrades) >= 2 and bool(fast_text)  # falling behind: its fast text will do
             try:
-                good = "" if behind else translate(text, src)
+                good = "" if behind or src == AS_SAID else translate(text, src)
             except Exception as e:
                 print_error(e)
                 good = ""
@@ -1412,6 +1425,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
     _seq = 0  # numbers every source text handed to the translator
     _final_cut = 0  # drafts at or below this seq belong to a sentence that already has a final
     _live_seq = 0  # seq of the draft on the live line
+    _live_at = None  # when the last draft came in or was shown
     _drop_seq = 0  # finals at or below this seq were said before a pause: never shown
 
     style_mtime = None
@@ -1931,6 +1945,11 @@ class SubtitleDisplayPlugin(Plugins.Base):
             for text in [t for t in self.transcription_times if t not in shown]:
                 del self.transcription_times[text]
 
+        # A live line whose final never came. At least 15 s: on a slow processor the final itself takes a while.
+        if self._live_at and current_time - self._live_at > max(self.transcription_display_time, 15):
+            self.current_intermediate_transcription = self._live_at = None
+            self.__dict__.pop("_drafts", None)  # or the next sentence, starting with the same words, stays hidden
+
         # Finished lines + the still-changing live text; the overlay rolls them up like YouTube live captions.
         live = [self.current_intermediate_transcription if self.cc_live else ""]
         live.extend(getattr(self, "_stream_intermediates", {}).values())
@@ -2005,7 +2024,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
             self.translator.spoken = spoken
         return spoken or self.translator._languages()[0]
 
-    def _submit_translation(self, text, is_final, src):
+    def _submit_translation(self, text, is_final, src, said=None):
         with self._display_lock:
             self._seq += 1
             seq = self._seq
@@ -2013,24 +2032,38 @@ class SubtitleDisplayPlugin(Plugins.Base):
                 # The live line already shows this sentence (translated from a draft): keep it on screen as a
                 # finished line until the final's translation replaces it, instead of the next sentence's first
                 # words wiping it out for the ~0.2-2 s the translation takes.
+                # Not while an earlier line is still to come: that one would show below it.
                 live = self.current_intermediate_transcription
-                if self.cc_live and live and self._live_seq > self._final_cut and live not in self.transcriptions:
+                if (self.cc_live and live and self._live_seq > self._final_cut and live not in self.transcriptions
+                        and not self._line_to_come()):
                     self._pending[seq] = live
                     self.current_intermediate_transcription = None
                     self._append_final(live)
                     self._keep_original(live, text)
-                self._sources[seq] = text
+                self._sources[seq] = said or text
                 self._final_cut = seq
         self.translator.submit(seq, text, is_final, src)
         if is_final:
             self.update_intermediate_label_text()
+
+    def _line_to_come(self):
+        """An earlier finished line is still being translated and nothing stands in for it on the screen."""
+        return any(seq not in self._pending for seq in self._sources)
+
+    def _drop_live(self):
+        """A final with nothing to show: its drafts go. An earlier sentence's draft stays until its translation shows."""
+        with self._display_lock:
+            if self._live_seq > self._final_cut:
+                self.current_intermediate_transcription = None
+            self._final_cut = self._seq
+        self.update_intermediate_label_text()
 
     def _show_live(self, seq, text):
         text = collapse_repeats(text)
         with self._display_lock:
             if seq <= self._final_cut or seq <= self._live_seq:
                 return  # a final or a newer draft already took over the live line
-            self._live_seq = seq
+            self._live_seq, self._live_at = seq, time.time()
             self.current_intermediate_transcription = text
             self._trace("live_shown", text=text)
         self.update_intermediate_label_text()
@@ -2135,11 +2168,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
         if (raw_source.strip() and not source_text.strip()) or (
                 tag is None and (is_filler(source_text) or is_char_loop(source_text) or is_fake(source_text))):
             if is_final and self._display_lock is not None:
-                # Nothing worth showing; the live line belonged to this sentence, so clear it.
-                with self._display_lock:
-                    self._final_cut = self._seq
-                    self.current_intermediate_transcription = None
-                self.update_intermediate_label_text()
+                self._drop_live()  # nothing worth showing
             return
         if tag is None and self._plugin_translates(result_obj):
             import settings
@@ -2147,14 +2176,24 @@ class SubtitleDisplayPlugin(Plugins.Base):
             if src != settings.GetOption("trg_lang"):  # else already in the captions' language: shown as said
                 self._submit_translation(source_text, is_final, src)
                 return
-        if is_final and self._display_lock is not None:
-            with self._display_lock:
-                self._final_cut = self._seq  # drafts still being translated are outdated now
+        seq = None
+        if self._display_lock is not None and not result_obj.get("streaming"):
+            with self._display_lock:  # numbered like the translated lines, so an older one can't take its place
+                self._seq += 1
+                seq = self._seq
+                if is_final:
+                    self._final_cut = seq  # drafts still being translated are outdated now
         source_text = your_words(self, source_text)
         # the line as said, without the made-up outro (when nothing is translated, it's what is shown); another audio
         # route shows the text it passes on, capped the same way
         shown = self._select_display_text(pipeline_text, dict(result_obj, text=source_text))[-MAX_TEXT:]
         translated_text = tag or collapse_repeats(shown)
+        if is_final and seq and self.translator is not None and self.translator.ready:  # still loading: show it now
+            with self._display_lock:
+                wait = self._line_to_come()
+            if wait:
+                self._submit_translation(translated_text, True, AS_SAID, source_text)  # shows after that line
+                return
         if is_final and self.transcriptions and self.transcriptions[-1] == translated_text:
             # Same line again (e.g. a looping segment): just clear the live line, don't stack a duplicate.
             self.current_intermediate_transcription = None
@@ -2191,19 +2230,26 @@ class SubtitleDisplayPlugin(Plugins.Base):
                 self.current_intermediate_transcription = None
                 self._trace("final_shown", text=translated_text)
             if is_final:
-                self._chat(translated_text)
+                self._chat(translated_text, seq)
         else:
             # Otherwise, update the intermediate text
             if translated_text != self.current_intermediate_transcription:
                 self._trace("live_shown", text=translated_text)
-            self.current_intermediate_transcription = translated_text
+            with self._display_lock:
+                self._live_seq = seq
+                self.current_intermediate_transcription = translated_text
 
         self.update_intermediate_label_text()
 
     def stt(self, text, result_obj):
-        getattr(self, "_drafts", {}).pop(str(result_obj.get("audio_source_id") or "main"), None)
-        if self.is_enabled(False) and (text.strip() != "" or result_obj.get("streaming")):
+        source = str(result_obj.get("audio_source_id") or "main")
+        getattr(self, "_drafts", {}).pop(source, None)
+        if not self.is_enabled(False):
+            return
+        if text.strip() != "" or result_obj.get("streaming"):
             self.update_label(text, result_obj, is_final=True)
+        elif source == "main" and self._display_lock is not None:  # the final pass heard nothing: the drafts go
+            self._drop_live()
 
     @staticmethod
     def _whisper_on_gpu():
@@ -2215,6 +2261,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
 
     def stt_intermediate(self, text, result_obj):
         if self.is_enabled(False) and text.strip() != "":
+            self._live_at = time.time()
             if not result_obj.get("streaming") and text.strip() == str(result_obj.get("text") or "").strip():
                 # Whisper rewrites a sentence's newest words as it hears more, so a lone draft is often wrong. The
                 # live line shows the newest draft less its last word (CJK: 3 characters), or what two drafts in a

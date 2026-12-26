@@ -123,6 +123,9 @@ def make(mode, model="lfm2_vulkan", wait_gpu=True):
     while t.fast is None and time.time() < end:
         time.sleep(0.05)
     assert t.fast is not None, f"{mode}: translator never loaded"
+    while not t.ready and time.time() < end:
+        time.sleep(0.05)
+    assert t.ready, "the translator never says it is ready: lines that need no translation would not wait their turn"
     if wait_gpu and t.gpu_start is not None:
         t.gpu_start.join(30)
     return t, shown
