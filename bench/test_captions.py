@@ -135,9 +135,12 @@ for said, shown in [("For some reason, there was something at the left-hand corn
                     ("1,000,000,000,000,000,000", "1,000,000,000,000,000,000"),
                     ("1,000,000,000 yen", "1,000,000,000 yen"), ("1.000.000.000", "1.000.000.000"),  # numbers, not loops
                     ("1 000 000 000 euros", "1 000 000 000 euros"), ("Section 3.3.3", "Section 3.3.3"),
+                    ("...and then he left.", "...and then he left."), ("I think ...", "I think..."),
                     ("Uh-uh.", "Uh-uh."), ("It grew .5 percent", "It grew .5 percent"), (".5 percent", ".5 percent"),
                     (".NET is here", ".NET is here"), ("a .NET app", "a .NET app"), (".The staff , too", "The staff, too")]:
     assert sdp.collapse_repeats(said) == shown, (said, sdp.collapse_repeats(said))
+for said, shown in [("-5 degrees.", "-5 degrees."), ("- i know.", "I know."), (" \u2013 -i know", "I know")]:  # LFM2's answers
+    assert sdp.tidy_english(said) == shown, (said, sdp.tidy_english(said))
 for said, filler in [("うーん", True), ("えーっと、あの…", True), ("まあ、うーん。", True), ("なんか", True),
                      ("うーん、そうですね", False), ("", False), ("おーい", True), ("いいえ。", False), ("いえ", False),
                      ("いえいえ。", False), ("いい？", False), ("おい！", False), ("あの、いいえ", False), ("いいえ、いいえ。", False)]:
@@ -273,6 +276,135 @@ assert got[0][1:] == [144, 1.5, "/chatbox/input"] and set(gaps) == {1.5}, (got, 
 p.chatbox = False
 rx.close()
 print("chatbox ok")
+
+# Lines show in the order they were said, also when one needs no translation (spoken Auto: English among Japanese; a
+# sound) while an earlier one is still being translated.
+JA, EN = "jpn_Jpan", "eng_Latn"
+osc.update(audio_input_process="VRChat.exe", current_language="auto", src_lang=JA, trg_lang=EN)
+chats = []
+sys.modules["VRC_OSCLib"].Chat_chunks = lambda text, **kw: chats.append(text)
+
+
+def fresh():
+    q = sdp.SubtitleDisplayPlugin()
+    q.transcriptions, q.transcription_times, q._pending, q._display_lock = deque(maxlen=9), {}, {}, threading.RLock()
+    q._sources, q.originals, q.update_queue = {}, {}, queue.Queue()
+    q.get_plugin_setting = lambda name, default=None: {"extra_intermediate_line": True, "transcription_keep_last": True,
+                                                       "transcription_display_time": 8}.get(name, default)
+    q.is_enabled, q.chatbox = lambda default: True, True
+    q.jobs = []
+    q.translator = types.SimpleNamespace(ready=True, submit=lambda *job: q.jobs.append(job), spoken=None, _languages=lambda: (JA, EN))
+    chats.clear()
+    return q
+
+
+def english(q, text, is_final):
+    q.update_label(text, {"text": text, "language": "en"}, is_final)
+
+
+q = fresh()
+q._submit_translation("older", True, JA)                                 # no draft of it showed
+english(q, "Hi all.", True)
+assert not q.transcriptions, f"shown above an earlier line: {q.transcriptions}"
+assert q.jobs[-1][1:] == ("Hi all.", True, sdp.AS_SAID), q.jobs
+for (seq, *_), text in zip(q.jobs, ("Older.", "Hi all.")):
+    q._show_final(seq, text)
+assert list(q.transcriptions) == chats == ["Older.", "Hi all."], (q.transcriptions, chats)
+english(q, "And now this.", True)                                        # nothing before it is on its way: at once
+assert q.transcriptions[-1] == chats[-1] == "And now this." and len(q.jobs) == 2, (q.transcriptions, q.jobs)
+
+q = fresh()
+q.translator.ready = False                                               # still loading, for minutes the first time
+q._submit_translation("older", True, JA)
+english(q, "Hi all.", True)
+assert list(q.transcriptions) == ["Hi all."], f"a line waits for a translator that still loads: {q.transcriptions}"
+
+q = fresh()
+q._submit_translation("older", True, JA)
+q.update_label("\u62cd\u624b", {"text": "\u62cd\u624b", "language": "ja"}, True)    # "applause" in Japanese: a sound
+for (seq, *_), text in zip(q.jobs, ("Older.", q.jobs[1][1])):
+    q._show_final(seq, text)
+assert q.originals.get(q.transcriptions[1]) == "\u62cd\u624b", f"Show original lost what was said: {q.originals}"
+
+
+class Locked(dict):  # the lines on their way: a translator thread takes them out under the lock
+    def __iter__(self):
+        assert q._display_lock._is_owned(), "read without the lock: the line is lost when one finishes just then"
+        return super().__iter__()
+
+
+q = fresh()
+q._sources = Locked()
+q._submit_translation("older", True, JA)
+english(q, "Hi all.", True)
+assert len(q.jobs) == 2, q.jobs
+
+q = fresh()
+q._submit_translation("d", False, JA); q._show_live(q.jobs[-1][0], "Its draft")
+q._submit_translation("older", True, JA); older = q.jobs[-1][0]          # its draft stands in for it
+english(q, "Hi all.", True)
+assert list(q.transcriptions) == ["Its draft", "Hi all."], f"waited for a line that is on the screen: {q.transcriptions}"
+q._show_final(older, "Older.")
+assert list(q.transcriptions) == ["Older.", "Hi all."], q.transcriptions
+assert chats == ["Hi all."], f"the chatbox ends on an older line: {chats}"
+
+q = fresh()
+q._submit_translation("one", True, JA); one = q.jobs[-1][0]              # too short for a draft
+q._submit_translation("d", False, JA); q._show_live(q.jobs[-1][0], "Two, dra")
+q._submit_translation("two", True, JA); two = q.jobs[-1][0]
+assert not q.transcriptions, f"a draft stood in above an earlier line: {q.transcriptions}"
+q._show_final(one, "One.")
+assert q.current_intermediate_transcription == "Two, dra", "the earlier line took the live line down"
+q._show_final(two, "Two.")
+assert list(q.transcriptions) == ["One.", "Two."] and q.current_intermediate_transcription is None, q.transcriptions
+
+for nothing in ("", "um"):                                                # a cough while both still translate
+    q = fresh()
+    q._submit_translation("one", True, JA)
+    q._submit_translation("d", False, JA); q._show_live(q.jobs[-1][0], "Two, dra")
+    q._submit_translation("two", True, JA)
+    q.stt(nothing, {"text": nothing, "language": "en"})
+    assert q.current_intermediate_transcription == "Two, dra", f"{nothing!r} took an earlier sentence down"
+
+q = fresh()
+q._submit_translation("d", False, JA); old = q.jobs[-1][0]               # a Japanese draft, still translating
+english(q, "Hello every", False)                                         # it turns out to be English
+q._show_live(old, "Good afternoon")
+assert q.current_intermediate_transcription == "Hello every", "an older draft took the live line back"
+q._submit_translation("before", True, JA); fin = q.jobs[-1][0]
+english(q, "Next one", False)
+q._show_final(fin, "The line before.")
+assert q.current_intermediate_transcription == "Next one", "an earlier line's final wiped the new live line"
+print("order ok")
+
+# Drafts whose final pass hears nothing, or never comes, don't stay on the live line.
+q = fresh()
+q._submit_translation("d", False, JA); q._show_live(q.jobs[-1][0], "Thank you")
+q._submit_translation("d2", False, JA); late = q.jobs[-1][0]             # still translating
+q.stt("", {"audio_source_id": "second"})
+assert q.current_intermediate_transcription == "Thank you", "another audio route's empty line cleared the live line"
+q.stt("", {})
+assert q.current_intermediate_transcription is None, "a draft stayed after an empty final"
+q._show_live(late, "Thank you all")
+assert q.current_intermediate_transcription is None, "a late draft came back after an empty final"
+q.stt_intermediate("Stuck here now", {"text": "Stuck here now", "language": "en"})
+assert q.current_intermediate_transcription == "Stuck here"
+q._live_at = time.time() - 12                                            # a slow final pass, longer than a line shows (8 s)
+q.stt_intermediate("Stuck here now", {"text": "Stuck here now", "language": "en"})
+q._update_intermediate_label_text()
+assert time.time() - q._live_at < 5, "a draft that says the same doesn't count as speech"
+q._live_at = time.time() - 12
+q._update_intermediate_label_text()
+assert q.current_intermediate_transcription, "a live line went while its final may still come"
+q._live_at = time.time() - 16
+q._update_intermediate_label_text()
+assert q.current_intermediate_transcription is None, "a live line whose final never came stayed"
+q.stt_intermediate("Stuck here now", {"text": "Stuck here now", "language": "en"})
+assert q.current_intermediate_transcription, "the next sentence, with the same words, stayed hidden"
+q._submit_translation("d", False, JA); q._live_at = time.time() - 60; q._show_live(q.jobs[-1][0], "Slow")
+q._update_intermediate_label_text()
+assert q.current_intermediate_transcription == "Slow", "a slow translation went as it came"
+print("stuck live line ok")
 
 # The live line shows only what two drafts in a row agree on, cut at a word's end (anywhere in CJK text).
 assert sdp.agreed_start("I want to go", "I want to gather") == "I want to"
