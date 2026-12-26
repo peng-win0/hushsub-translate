@@ -77,8 +77,9 @@ The settings:
 
 ## Modes
 
-A mode trades speed against quality and graphics memory. Auto picks the best mode for your graphics card, and steps
-down if another app needs the memory. Most people can leave it on Auto.
+A mode trades speed against quality and graphics memory. Auto picks the mode for your graphics card, up to Balanced,
+and steps down if another app needs the memory. Most people can leave it on Auto. For Accurate, raise **GPU use** on
+the App page until it says Accurate (100% on an 8 GB card).
 
 | Mode | Delay | Graphics memory | Translation |
 |---|---|---|---|
@@ -122,7 +123,8 @@ The app goes online only for these:
 | Updates | `api.github.com`, `github.com` | New versions, only with Update automatically on, or when you press Check for updates. |
 | VRChat chatbox on | `127.0.0.1:9000`, which is VRChat on this PC | Each translated line. The app only sends: nothing listens. VRChat then shows the line to the people near you. |
 
-Updates change only the app's scripts. They never touch the engine, the models, your settings or your words.
+Updates replace only the app's own files: its scripts, each mode's engine settings and the font. They never touch the
+engine, the models or your settings, and keep all your words.
 
 ## Check your download
 
@@ -164,8 +166,9 @@ setting, measurements, using it at work (IT rules, several PCs, update policy, m
   your words and the font.
 - [`Plugins/`](Plugins) has the plugin that translates each line and draws the captions.
 - [`bench/`](bench) has the tests and the benchmark kit. `docs/` has the README's pictures, the details page and the
-  [runbook](docs/runbook.md). `.github/` has the tests and release workflows, the issue form and the security policy.
-  These three folders aren't in the download.
+  [runbook](docs/runbook.md). [`runner/`](runner) has the source of two small programs for AMD and Intel graphics
+  cards, for a mode that is still off. `.github/` has the test, release and runner workflows, the issue form and the
+  security policy. These four folders aren't in the download.
 
 Installing adds what the repository leaves out: `audioWhisper/` (the Whispering Tiger engine) with a few files of its
 own next to it (`markers/`, `websocket_clients/`, `help.bat`, ...), and `toolchain/` (its ffmpeg). Each mode's first

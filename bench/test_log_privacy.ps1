@@ -16,6 +16,9 @@ $want = "load <app folder>\.cache\whisper`n" +
 $out = Hide-Personal $in
 if ($out -ne $want) { "FAIL:`n$out"; exit 1 }
 if ($out -match [regex]::Escape($u) -or $out -match "Contoso") { "FAIL: leaked"; exit 1 }
+$out = Hide-Personal "Listening to all sound on: Headphones (Anna's AirPods)`r`nListening to the microphone: Anna's mic`r`nok"  # captions.ps1's lines
+if ($out -ne "Listening to all sound on: <device>`r`nListening to the microphone: <device>`r`nok") { "FAIL device:`n$out"; exit 1 }
+if ([IO.File]::ReadAllText("$PSScriptRoot\..\app\captions.ps1") -notmatch [regex]::Escape('"Listening to $((''all sound on'', ''the microphone'')[$flow]): $speakers"')) { "FAIL device: captions.ps1 words its line another way now"; exit 1 }
 # the log file never holds what was said (Hide-Said, captions.ps1)
 $ast = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\app\captions.ps1", [ref]$null, [ref]$null)
 Invoke-Expression $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Hide-Said" }, $true).Extent.Text

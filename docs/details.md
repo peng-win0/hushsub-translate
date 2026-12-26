@@ -222,7 +222,7 @@ instead of waiting for the engine's full pause. The engine uses that result if n
 | `app/install.ps1` | Downloads and checks the engine. |
 | `app/captions.ps1` | Runs the engine: downloads the mode's models, waits for the browser, speakers or microphone, and restarts the engine after a crash. |
 | `app/update.ps1` | Installs a newer GitHub release (`version.txt`) after checking its version and scripts. |
-| `app/Profiles/*.yaml` | Engine settings for Accurate, Balanced, Fast, Lite and CPU, and `vulkan.yaml` for an AMD/Intel mode that is still off. The engine rewrites its profile when it starts, so close it before editing one. |
+| `app/Profiles/*.yaml` | Engine settings for Accurate, Balanced, Fast, Lite and CPU, and `vulkan.yaml` for an AMD/Intel mode that is still off. The engine rewrites its profile when it starts, so close it before editing one. An update replaces these files: keep a copy of your changes. |
 | `app/glossary.txt` | Your words: names and terms the translator or speech recognition gets wrong (for example product or team names). They are swapped in before translation, in every spoken language. Edit them under Your words; they apply from the next line. |
 | `app/fake-lines.txt` | Lines Whisper makes up during silence or music, like "Thanks for watching". A caption that is exactly one of them is dropped. Add your own. To turn one off, put `#` before it (an update adds a deleted line back). |
 | `app/fonts/` | Google Sans Flex, the app's font. |

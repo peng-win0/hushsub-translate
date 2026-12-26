@@ -1353,7 +1353,7 @@ function Hide-Personal([string]$t) {
     foreach ($n in @((Split-Path -Leaf $env:USERPROFILE), $env:USERNAME) | Where-Object { $_ } | Select-Object -Unique) {
         $t = $t -replace "(?<=[\\/])$([regex]::Escape($n))(?=[\\/])", "<user>"
     }
-    $t
+    $t -replace '(Listening to (?:all sound on|the microphone): )[^\r\n]+', '$1<device>'  # often named after its owner
 }
 function Copy-Text($button, [string]$text) {  # the button says Copied for 2 s
     try { [Windows.Clipboard]::SetText($text) } catch { return }  # the clipboard is busy (another app has it open)
@@ -1529,7 +1529,7 @@ function Show-About {
     Add-Point $p $ok On "No account, ads or telemetry. No open ports."
     Add-Point $p $ok On $(if ($autoUpdate.IsChecked) { "Online only for downloads and update checks." }
                          else { "Online only for downloads. No update checks." })
-    Add-Point $p $ok On "The log hides what was said. Its Copy hides your folder and user name."
+    Add-Point $p $ok On "The log hides what was said. Its Copy hides your folder, user and device names."
     $m = Current-Mode; $note = $win.FindName("ModeLicense")
     $note.Visibility = if ($m) { "Visible" } else { "Collapsed" }
     if ($m -in "Fast", "Lite", "CPU", "AMD/Intel") {

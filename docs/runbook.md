@@ -28,7 +28,7 @@ ruff check Plugins bench
 
 CI pins ruff 0.17.6. If you don't have it installed, `uvx ruff@0.17.6 check Plugins bench` runs that same version (it
 downloads ruff the first time). `test_judge.py` needs `pip install anthropic==2.12.0`, as in CI; it talks to a fake
-API, so it needs no key.
+API, so it needs no key. The Python tests need `pip install numpy==1.26.4`.
 
 Scripts must parse in Windows PowerShell 5.1 and be plain ASCII; CI checks both. The plugin runs on the engine's
 Python 3.11.
