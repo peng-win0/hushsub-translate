@@ -183,7 +183,8 @@ try:
         assert ended(p, 20), "control runner still running"
     assert b"SECRET-RUNNER-LOG" in stderr_of(control), "control: a child's stderr isn't captured"
 
-    # answers: the request carries the engine's settings and the audio as float32
+    # answers: the request carries the engine's settings, a token limit for the line's length (40, and 20 a second) and
+    # the audio as float32
     box = []
     leak = stderr_of(lambda: box.append(start("ok")))
     FW, fw = box[0]
@@ -191,10 +192,10 @@ try:
     assert FW.loads == 0 and isinstance(fw.model, sdp.WhisperRunner), "the engine's Whisper loaded beside the runner"
     segs, lang = tr(fw, speech)
     # -0.7 = -1.0 + 0.3: the engine read "-v3"; nothing after the last "|": one request at a time
-    assert segs == [("16000 ja 0.2 -0.7 0.8 1 0 1024|16000|0.25|", 0, 1.5, 0.01), ("", 1.5, 2, 0.5)], f"answer: {segs}"
+    assert segs == [("16000 ja 0.2 -0.7 0.8 1 60 1024|16000|0.25|", 0, 1.5, 0.01), ("", 1.5, 2, 0.5)], f"answer: {segs}"
     assert lang == ("ja", 1.0), f"language given: {lang}"  # as faster-whisper gives for a language it was told
     segs, lang = tr(fw, speech, language=None, temperature=0, beam_size=5)
-    assert segs[0][0] == "16000 auto 0 -0.7 0.8 5 0 1024|16000|0.25|", f"auto, no fallback, beam 5: {segs}"
+    assert segs[0][0] == "16000 auto 0 -0.7 0.8 5 60 1024|16000|0.25|", f"auto, no fallback, beam 5: {segs}"
     assert lang == ("ja", None), f"language found: {lang}"
     segs, lang = tr(fw, -speech, language=None)
     assert segs[0][0].startswith("16000 auto "), f"no language found: {segs}"
@@ -205,15 +206,15 @@ try:
     a.start()
     b = tr(fw, np.full(8000, -0.5))[0][0][0]
     a.join(10)
-    assert b == "8000 ja 0.2 -0.7 0.8 1 0 1024|8000|-0.5|" and got == ["24000 ja 0.2 -0.7 0.8 1 0 1024|24000|0.5|"], \
+    assert b == "8000 ja 0.2 -0.7 0.8 1 50 1024|8000|-0.5|" and got == ["24000 ja 0.2 -0.7 0.8 1 70 1024|24000|0.5|"], \
         f"two at once: {(b, got)}"
     # a short line, smaller than Python's 8 KB write buffer on the pipe, goes out at once
-    assert tr(fw, np.full(1600, 0.25))[0][0][0] == "1600 ja 0.2 -0.7 0.8 1 0 1024|1600|0.25|", "a short line waits in the buffer"
+    assert tr(fw, np.full(1600, 0.25))[0][0][0] == "1600 ja 0.2 -0.7 0.8 1 42 1024|1600|0.25|", "a short line waits in the buffer"
     # under 100 ms the runner answers at once with no segments
     assert tr(fw, np.full(1599, 0.25)) == ([], ("ja", 1.0)), f"under 100 ms: {tr(fw, np.full(1599, 0.25))}"
     # the 20.48 s window holds lines up to 18.98 s (1.5 s to spare); a longer one gets the whole 30 s
     assert tr(fw, np.full(303680, 0.25))[0][0][0].endswith(" 1024|303680|0.25|"), "an 18.98 s line: not the short window"
-    assert tr(fw, np.full(303681, 0.25))[0][0][0].endswith(" 1 0 0|303681|0.25|"), "a longer line: not the whole window"
+    assert tr(fw, np.full(303681, 0.25))[0][0][0].endswith(" 1 419 0|303681|0.25|"), "a longer line: not the whole window"
     assert FW.loads == 0 and procs[-1].poll() is None, "runner stopped"
     procs[-1].kill()
 

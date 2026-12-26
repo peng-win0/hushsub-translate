@@ -185,7 +185,8 @@ foreach ($p in Get-ChildItem -LiteralPath "$PSScriptRoot\..\app\Profiles" -Filte
 
 # captions.ps1's downloads, from local files: a pinned single file is put in place only once its size and SHA-256
 # match (a wrong one is removed, a cut-off one kept to resume, one that could not be moved kept, an old one of another
-# size replaced unless held open); a mirror's zip comes from the next mirror when one lacks it, and is unpacked
+# size replaced unless held open, a program also when only its bytes differ); a mirror's zip comes from the next
+# mirror when one lacks it, and is unpacked
 $fn = $cap.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Get-Model" }, $true)
 Invoke-Expression $fn.Extent.Text
 function Save-Log {}
@@ -221,6 +222,18 @@ $lock.Close()
 if ($got -ne "Download failed" -or -not (Test-Path -LiteralPath ".cache\held\a.bin.part")) {
     Fail "download over a held old build: $got, $(Get-ChildItem -LiteralPath .cache -Recurse -Name)"
 }
+# a program of the pinned size but with other bytes (another build, or a damaged one) is replaced; then, with the pinned
+# one in place, nothing is fetched (the second address has no file)
+$null = New-Item -ItemType Directory .cache\exe -Force
+[IO.File]::WriteAllBytes("$work\app\.cache\exe\a.exe", [byte[]](255..0 + 255..0))
+foreach ($from in $url, ([Uri]"$work\missing\a.bin").AbsoluteUri) {
+    $got = Get-Model @{ Label = "test program"; Url = $from; Size = 512; Into = "exe"; Sha = $sha; Done = "exe\a.exe" } 2>$null
+    if ($got -or (Get-FileHash -LiteralPath ".cache\exe\a.exe").Hash -ne $sha) { Fail "program of the same size, from ${from}: $got" }
+}
+# a model goes by its size alone (hashing 0.9 GB at every Start takes seconds): one of the pinned size is not fetched again
+[IO.File]::WriteAllBytes("$work\app\.cache\exe\a.bin", [byte[]](255..0 + 255..0))
+$got = Get-Model @{ Label = "test model"; Url = ([Uri]"$work\missing\a.bin").AbsoluteUri; Size = 512; Into = "exe"; Sha = $sha; Done = "exe\a.bin" } 2>$null
+if ($got) { Fail "a model of the pinned size fetched again: $got" }
 $zip = Get-Item -LiteralPath "$work\src\z\model.zip"
 $got = Get-Model @{ Label = "test zip"; File = "z/model.zip"; Size = $zip.Length; Into = "zip"; Sha = (Get-FileHash -LiteralPath $zip.FullName).Hash; Done = "zip\inner\model.bin" } 2>$null
 if ($got -or -not (Test-Path -LiteralPath ".cache\zip\inner\model.bin") -or (Test-Path -LiteralPath ".cache\zip\model.zip")) {
