@@ -1501,7 +1501,11 @@ class SubtitleDisplayPlugin(Plugins.Base):
             return (lambda t: self.cc_font.measure(t.upper())) if caps else self.cc_font.measure
 
         def draw_youtube_style(finals, live):
-            lines, self.cc_anchor = roll_up(finals, live, self.cc_anchor, MAX_SCREEN_LINES, window_width - px(60), measure())
+            width = window_width - px(60)
+            lines, self.cc_anchor = roll_up(finals, live, self.cc_anchor, MAX_SCREEN_LINES, width, measure())
+            if not self.cc_live and self.cc_anchor and self.cc_anchor[0] == finals[-1] and self.cc_anchor[1]:
+                # its first words scrolled off as it came in, and no draft showed them before: on rows of its own instead
+                lines, self.cc_anchor = roll_up(finals[-1:], live, None, MAX_SCREEN_LINES, width, measure())
             original = self.cc_original and finals and self.originals.get(finals[-1])  # the newest finished line's
             draw_lines([Original(original)] * bool(original) + lines)
 
