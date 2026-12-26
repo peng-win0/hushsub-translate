@@ -124,7 +124,8 @@ function Save-Log {
     $script:logText = $t
     # this run's own line, below the last run's end (counting the lines missed one when an older one scrolled away)
     $run = ($t -split "The caption engine stopped \(")[-1]
-    if (-not $script:readyAt -and $run.Contains("Whispering Tiger is now ready!")) {
+    # the engine says it while the first start still prepares its translator, for minutes (the plugin's file)
+    if (-not $script:readyAt -and $run.Contains("Whispering Tiger is now ready!") -and -not (Test-Path -LiteralPath ".captions-preparing")) {
         $script:readyAt = Get-Date
         Set-Content -LiteralPath ".captions-ready" -Value ""  # the app: "On" (until then "Starting": the engine loads for ~1 min)
     }
@@ -332,7 +333,7 @@ while (-not $downloadFailed) {
 
     Write-Profile (Resolve-Path -LiteralPath $ProfilePath).ProviderPath $process $device $limit $cpuThreads
 
-    Remove-Item -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback" -ErrorAction SilentlyContinue  # the last run's
+    Remove-Item -LiteralPath ".captions-ready", ".captions-stats", ".captions-fallback", ".captions-preparing" -ErrorAction SilentlyContinue  # the last run's
     $script:readyAt = $null
     $engine = Start-Process -FilePath "audioWhisper\audioWhisper.exe" -ArgumentList "--config", "`"$ProfilePath`"" -NoNewWindow -PassThru
     $null = $engine.Handle  # keep the handle so ExitCode is available later

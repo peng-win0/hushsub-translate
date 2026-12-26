@@ -8,6 +8,7 @@ import Plugins
 import tkinter as tk
 import tkinter.font as tkfont
 import contextlib
+import gc
 import hashlib
 import json
 import os
@@ -157,6 +158,8 @@ def rounded_box(canvas, x1, y1, x2, y2, r, **kw):
 
 # Median translation time of recent lines, read by CaptionsApp.ps1 (Auto steps down a mode if this GPU is too slow).
 STATS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".captions-stats")
+# there while the translator is prepared (first start only, minutes): the app isn't "On" yet and keeps the engine open
+PREPARING_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".captions-preparing")
 # Where the user dragged the captions: one place for every mode, and kept by app updates (which replace the profiles).
 POSITION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".captions-position")
 # The app's Stop: while this file exists the captions hide and the engine doesn't listen (its models stay loaded)
@@ -1009,11 +1012,15 @@ class PluginTranslator:
             return None
 
     def _load_milmmt(self, big=False, threads=2):
+        hf_dir, ct2_dir = (MILMMT4B_HF_DIR, MILMMT4B_CT2_DIR) if big else (MILMMT_HF_DIR, MILMMT_CT2_DIR)
+        first = not os.path.exists(os.path.join(ct2_dir, "model.bin"))
         try:
+            if first:  # before the imports: they take seconds, and the engine says it is ready meanwhile
+                with contextlib.suppress(OSError), open(PREPARING_FILE, "w"):
+                    pass
             import ctranslate2
             from transformers import AutoTokenizer
-            hf_dir, ct2_dir = (MILMMT4B_HF_DIR, MILMMT4B_CT2_DIR) if big else (MILMMT_HF_DIR, MILMMT_CT2_DIR)
-            if not os.path.exists(os.path.join(ct2_dir, "model.bin")):
+            if first:
                 from Models.TextTranslation import texttranslate_milmmt  # the engine's own downloader and mirrors
                 name = os.path.basename(hf_dir)
                 # captions.ps1 normally downloaded it: then this only checks the files (once)
@@ -1052,6 +1059,13 @@ class PluginTranslator:
             print(f"SubtitleDisplayPlugin: MiLMMT{'-4B' if big else ''} translator unavailable")
             traceback.print_exc()
             return None
+        finally:
+            if first:
+                with contextlib.suppress(OSError):
+                    os.remove(PREPARING_FILE)
+                if os.path.isdir(hf_dir + "-text"):  # still there: the model, or the error, held its 7 GB open until now
+                    gc.collect()
+                    shutil.rmtree(hf_dir + "-text", ignore_errors=True)
 
     def _milmmt_translate(self, text, src, trg, model=None):
         tokenizer, generator = model or self.milmmt
@@ -1405,7 +1419,9 @@ class SubtitleDisplayPlugin(Plugins.Base):
                 x, y = self.cc_home if self.cc_back is not None else (self.root.winfo_x(), self.root.winfo_y())
                 old, self.cc_back = self.cc_height, None  # back to the live captions
                 height = apply_style(style)
-                save_position(*place(height, x, y + old - height))
+                x, y = place(height, x, y + old - height)
+                if os.path.exists(POSITION_FILE):  # moved by hand: the new top edge. Else they stay at their first place
+                    save_position(x, y)
                 for w in (box_win, self.root, text_win):
                     no_focus(w)  # again, in case Tk rebuilt a window's style
                 redraw()  # now, not at the next caption
@@ -1617,14 +1633,10 @@ class SubtitleDisplayPlugin(Plugins.Base):
 
         screen_width = self.root.winfo_screenwidth()
         screen_height = self.root.winfo_screenheight()
-        position = top_position if top_position != 0 else screen_height - window_height - bottom_position
-
-        if self.get_plugin_setting("x_position", None) == -1:
-            self.set_plugin_setting("x_position", round((screen_width - window_width) / 2 / scale))
-        if self.get_plugin_setting("y_position", None) == -1:
-            self.set_plugin_setting("y_position", round(position / scale))
-        x_pos = px(int(self.get_plugin_setting("x_position", (screen_width - window_width) / 2 / scale)))
-        y_pos = px(int(self.get_plugin_setting("y_position", position / scale)))
+        # -1: never moved. In the middle, at the top or the bottom (below, once the height is known), on any screen
+        x_pos, y_pos = (int(self.get_plugin_setting(f"{axis}_position", -1)) for axis in "xy")
+        x_pos = (screen_width - window_width) // 2 if x_pos == -1 else px(x_pos)
+        y_pos = None if y_pos == -1 else px(y_pos)
         try:
             with open(POSITION_FILE, encoding="utf-8") as f:
                 saved = json.load(f)
@@ -1632,7 +1644,7 @@ class SubtitleDisplayPlugin(Plugins.Base):
         except (OSError, ValueError, TypeError, KeyError):
             pass  # none yet: the profile's
 
-        self.root.geometry(f"{window_width}x{window_height}+{x_pos}+{y_pos}")
+        self.root.geometry(f"{window_width}x{window_height}+{x_pos}+{y_pos or 0}")
         self.root.configure(bg=transparency_color)
         self.root.overrideredirect(True)
         self.root.attributes('-alpha', opacity)
@@ -1701,6 +1713,8 @@ class SubtitleDisplayPlugin(Plugins.Base):
             c.bind("<ButtonRelease-1>", on_release)
             c.bind("<MouseWheel>", on_wheel)
         window_height = apply_style(self._read_style() or {})  # YouTube's defaults: white text on #080808 at 75%
+        if y_pos is None:
+            y_pos = top_position or screen_height - window_height - bottom_position
         place(window_height, x_pos, y_pos)
         for w in (box_win, self.root, text_win):
             no_focus(w)

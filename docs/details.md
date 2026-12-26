@@ -51,8 +51,8 @@ The window has two pages: Captions and App.
   opacity; background and window color and opacity; and character edge style.
   - Show options opens all nine. Changes show right away, also while captions are on. Reset goes back to YouTube's
     defaults.
-  - To move the captions, drag them anywhere. They stay there in every mode and after updates. Clicking them never
-    takes the keyboard from the video or game below.
+  - Captions open in the middle, just above the taskbar. To move them, drag them anywhere. They stay there in every
+    mode and after updates. Clicking them never takes the keyboard from the video or game below.
   - If you can't drag, use the Move buttons (Left, Right, Up, Down) while captions are on. Each press moves the
     captions 40 pixels. With the keyboard, Tab to a button and press Enter or Space.
   - To read lines you missed, scroll the mouse wheel over the captions. Scroll down or click them to go back to live

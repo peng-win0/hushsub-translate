@@ -75,7 +75,7 @@ pause: 0.30000000000000004
 phrase_time_limit: 30
 plugin_settings:
   SubtitleDisplayPlugin:
-    bottom: 0
+    bottom: 60
     extra_intermediate_line: true
     font_background_color: black
     font_color: white
@@ -144,7 +144,7 @@ plugin_settings:
       step: 50
       type: slider
       value: 500
-    top: 30
+    top: 0
     transcription_display_source_transcript: false
     transcription_display_time:
       max: 90
@@ -162,8 +162,8 @@ plugin_settings:
     transparency_color: '#FF00FF'
     window_height: 100
     window_width: 800
-    x_position: 12
-    y_position: 807
+    x_position: -1
+    y_position: -1
 plugins:
   SubtitleDisplayPlugin: true
 process_id: 17100

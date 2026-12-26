@@ -1,7 +1,7 @@
 # Offline check: a final equal to a recent or in-flight draft reuses that draft's translation (no second model run),
 # and a queued line keeps the language it was spoken in when spoken "Auto" switches.
 # usage: python bench/test_translator.py
-import contextlib, hashlib, importlib.util, io, json, os, re, struct, sys, tempfile, threading, time, types
+import contextlib, gc, hashlib, importlib.util, io, json, mmap, os, re, struct, sys, tempfile, threading, time, types
 
 sys.modules["Plugins"] = types.SimpleNamespace(Base=object)
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Plugins", "subtitle_display_plugin.py")
@@ -248,31 +248,43 @@ def save_file(tensors, path, metadata):
 class Converter:
     def __init__(self, folder, copy_files):
         self.folder = folder
+        self.me = self  # objects that point at each other, as a model's parts do: they go only when Python looks for them
 
     def convert(self, out, quantization, force):
-        sources.append(get(self.folder, "model.safetensors"))
+        with open(os.path.join(self.folder, "model.safetensors"), "rb") as f:
+            self.weights = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)  # Windows deletes no file that is mapped
+        sources.append(self.weights[:])
+        told.append(os.path.exists(sdp.PREPARING_FILE))
         os.makedirs(out, exist_ok=force)
         put(out, "model.bin", ct2_bin(old, links))
         if stage == "convert":
             raise OSError(28, "No space left on device")
 
 
+class Transformers:  # notes whether the app was told by then (PREPARING_FILE): the imports take seconds
+    @property
+    def AutoTokenizer(self):
+        told.append(os.path.exists(sdp.PREPARING_FILE))
+        return fakes["transformers"].AutoTokenizer
+
+
 milmmt = types.SimpleNamespace(download_model=lambda name, force_non_ui_dl: True)
 fakes_4b = {"ctranslate2": types.SimpleNamespace(get_cuda_device_count=lambda: 0, Generator=lambda folder, **kw: "generator",
                                                  converters=types.SimpleNamespace(TransformersConverter=Converter)),
-            "transformers": fakes["transformers"], "safetensors": types.SimpleNamespace(safe_open=SafeOpen),
+            "transformers": Transformers(), "safetensors": types.SimpleNamespace(safe_open=SafeOpen),
             "safetensors.torch": types.SimpleNamespace(save_file=save_file), "Models": types.SimpleNamespace(),
             "Models.TextTranslation": types.SimpleNamespace(texttranslate_milmmt=milmmt)}
 saved = {k: sys.modules.get(k) for k in fakes_4b}, sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, sys.stdout, sys.stderr
-saved_1b = sdp.MILMMT_HF_DIR, sdp.MILMMT_CT2_DIR
-log, results = io.StringIO(), {}
+saved_1b = sdp.MILMMT_HF_DIR, sdp.MILMMT_CT2_DIR, sdp.PREPARING_FILE
+log, results, telling = io.StringIO(), {}, {}
 try:
     sys.modules.update(fakes_4b)
     sys.stdout = sys.stderr = log
     for stage in "copy", "convert", "done", "1B":
         big = stage != "1B"
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as top:
-            sources = []
+            sources, told = [], []
+            sdp.PREPARING_FILE = os.path.join(top, "preparing")  # left behind, it would be in the folder's list below
             sdp.MILMMT4B_HF_DIR = sdp.MILMMT_HF_DIR = os.path.join(top, "hf")
             sdp.MILMMT4B_CT2_DIR = sdp.MILMMT_CT2_DIR = os.path.join(top, "ct2")
             os.mkdir(sdp.MILMMT4B_HF_DIR)
@@ -280,6 +292,11 @@ try:
             put(sdp.MILMMT4B_HF_DIR, "model.safetensors", b"weights")
             loaded = p._load_milmmt(big=big) is not None
             results[stage] = loaded, sources, sorted(os.listdir(top)), get(sdp.MILMMT4B_HF_DIR, "model.safetensors")
+            telling[stage] = told
+            gc.collect()  # lets go of the files, so that this folder can go
+            if stage == "done":  # the next start: nothing to prepare
+                told = telling["again"] = []
+                p._load_milmmt(big=big)
 finally:
     for k, v in saved[0].items():
         if v is None:
@@ -287,13 +304,16 @@ finally:
         else:
             sys.modules[k] = v
     sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, sys.stdout, sys.stderr = saved[1:]
-    sdp.MILMMT_HF_DIR, sdp.MILMMT_CT2_DIR = saved_1b
+    sdp.MILMMT_HF_DIR, sdp.MILMMT_CT2_DIR, sdp.PREPARING_FILE = saved_1b
 said = log.getvalue()
 text_weights = [b'{"model.norm": "language_model.model.norm"}']  # the text part only, without its prefix
 assert results["done"] == (True, text_weights, ["ct2", "hf"], b"weights"), f"the 4B's conversion: {results['done']}\n" + said
 assert results["convert"] == (False, text_weights, ["hf"], b"weights"), f"a failed conversion left files: {results['convert']}\n" + said
 assert results["copy"] == (False, [], ["hf"], b"weights"), f"a failed text-only copy stayed: {results['copy']}\n" + said
 assert results["1B"] == (True, [b"weights"], ["ct2", "hf"], b"weights"), f"the 1B's conversion: {results['1B']}\n" + said
+# the app is told from before the imports until the conversion is over, on the first start only
+assert telling == {"copy": [True], "convert": [True, True], "done": [True, True], "again": [False], "1B": [True, True]}, \
+    f"when the app hears that the translator is being prepared: {telling}\n" + said
 
 
 # A MiLMMT that loads but can't translate (no GPU memory left): NLLB takes over, and the words the app looks for are printed
