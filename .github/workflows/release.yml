@@ -75,8 +75,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
+          if out=$(gh release view "$TAG" 2>&1); then
             gh release upload "$TAG" dist/* --clobber
-          else
+          elif [ "$out" = "release not found" ]; then
             gh release create "$TAG" dist/* --draft --verify-tag --title "Hushsub Translate ${TAG#v}" --notes ""
+          else
+            echo "::error::Could not check for a release of $TAG: $out"; exit 1
           fi
