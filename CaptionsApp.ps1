@@ -1695,6 +1695,7 @@ $tick = {
         elseif (-not $installed) {
             if ($script:installer) { "Bad", "Install failed", "$(Get-Content -LiteralPath '.install-error.txt' -Raw -ErrorAction SilentlyContinue) Press $again to retry." }
             elseif ($zip) { "Off", "Download paused", ("{0:0.0} of 4.8 GB downloaded." -f $gb) }
+            elseif (Test-Path -LiteralPath "audioWhisper") { "Bad", "The engine's program is gone", "audioWhisper.exe disappeared: most likely your antivirus removed it. Allow it there first, then press Install (4.8 GB)." }
             else { "Off", "Not installed yet", "Downloads the engine (4.8 GB) and its models (2-8 GB), then starts captions." } }
         elseif ($script:restart) { "Busy", "Starting", $(if ($script:note) { $script:note } else { "Loading models: about a minute." }) }
         elseif ($dl.Count -eq 3) { "Busy", "Downloading the $($dl[0])", ("{0:0.0} of {1:0.0} GB.{2}" -f ($have / 1GB), ($total / 1GB), $speed) }

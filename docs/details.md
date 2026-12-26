@@ -126,9 +126,11 @@ Disk space, measured on the bench PC with every mode used once (2026-10-24):
 | Translation model: NLLB-600M | 2.4 GB |
 | Translation model: LFM2 | 0.7 GB |
 
-A mode downloads only its own models. So the 20 GB in the README is the engine plus the largest mode, with room to
-spare. About 3.9 GB of the engine is CUDA. The engine comes as one prebuilt package from Whispering Tiger, so nothing
-in it is trimmed.
+A mode downloads only its own models. The two MiLMMT models are converted on their first start, and their originals stay
+on the disk too: 8.0 GB for the 4B, 1.9 GB for the 1B. So the 20 GB in the README is the engine plus any mode except
+Accurate, with room to spare. Accurate needs about 19 GB for its translator alone while it converts it, and 12 GB after
+that. About 3.9 GB of the engine is CUDA. The engine comes as one prebuilt package from Whispering Tiger, so nothing in
+it is trimmed.
 
 ## Using it at work
 

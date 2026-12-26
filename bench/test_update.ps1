@@ -4,6 +4,7 @@ $ErrorActionPreference = "Stop"
 if (Get-Process audioWhisper -ErrorAction SilentlyContinue) { "not run: stop captions first (update.ps1 waits while an engine runs)"; exit 2 }
 $src = Split-Path $PSScriptRoot
 $t = Join-Path ([IO.Path]::GetTempPath()) "wt-update-test"
+$app = "$t\home-$([char]0x30C6)$([char]0x0141)"  # letters no single code page has: Windows' tar can't take them in a path
 function Check($ok, $what) { if (-not $ok) { throw "FAIL: $what" }; "ok: $what" }
 function Lines($f) { [IO.File]::ReadAllLines($f) }
 function Release($ver, $broken) {
@@ -18,46 +19,46 @@ function Release($ver, $broken) {
     "$t\$ver.zip"
 }
 function Run($zip, $ver) {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File "$t\home\app\update.ps1" -Apply -Zip $zip -Version $ver
-    "$(Get-Content "$t\home\.update-error.txt" -ErrorAction SilentlyContinue)"
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$app\app\update.ps1" -Apply -Zip $zip -Version $ver
+    "$(Get-Content "$app\.update-error.txt" -ErrorAction SilentlyContinue)"
 }
 
 if (Test-Path $t) { Remove-Item $t -Recurse -Force }
-[void](New-Item -ItemType Directory "$t\home\app")
-Copy-Item "$src\app\update.ps1" "$t\home\app\"
-Set-Content "$t\home\CaptionsApp.ps1" "# old"
+[void](New-Item -ItemType Directory "$app\app")
+Copy-Item "$src\app\update.ps1" "$app\app\"
+Set-Content "$app\CaptionsApp.ps1" "# old"
 $mine = "MyWord = Min$([char]0xE9) # OffWord = turned off"  # the user's file, lines joined by spaces
-[IO.File]::WriteAllLines("$t\home\app\glossary.txt", [string[]]("MyWord = Min$([char]0xE9)", "# OffWord = turned off"), [Text.Encoding]::Default)  # saved as ANSI by hand
-[IO.File]::WriteAllLines("$t\home\version.txt", [string[]]"1.0.0")
+[IO.File]::WriteAllLines("$app\app\glossary.txt", [string[]]("MyWord = Min$([char]0xE9)", "# OffWord = turned off"), [Text.Encoding]::Default)  # saved as ANSI by hand
+[IO.File]::WriteAllLines("$app\version.txt", [string[]]"1.0.0")
 
 $err = Run (Release "2.0.0" $true) "2.0.0"
 Check ($err -like "*broken script*") "a release with a broken script is refused ($err)"
-Check ((Get-Content "$t\home\CaptionsApp.ps1") -eq "# old") "...and nothing changed"
-Check (-not (Test-Path "$t\home\.update")) "...and its temp folder doesn't stay"
-$lock = [IO.File]::Open("$t\home\app\update.ps1", "Open", "Read", "Read")  # held open, as a window holds its icon; after glossary.txt
+Check ((Get-Content "$app\CaptionsApp.ps1") -eq "# old") "...and nothing changed"
+Check (-not (Test-Path "$app\.update")) "...and its temp folder doesn't stay"
+$lock = [IO.File]::Open("$app\app\update.ps1", "Open", "Read", "Read")  # held open, as a window holds its icon; after glossary.txt
 $err = Run (Release "2.0.0" $false) "2.0.0"
 $lock.Close()
-Check ($err -like "*nothing was changed*" -and "$(Get-Content "$t\home\version.txt")" -eq "1.0.0") "a file in use: nothing changed ($err)"
-Check ("$([IO.File]::ReadAllLines("$t\home\app\glossary.txt", [Text.Encoding]::Default))" -eq $mine) "...and the user's words are restored"
+Check ($err -like "*nothing was changed*" -and "$(Get-Content "$app\version.txt")" -eq "1.0.0") "a file in use: nothing changed ($err)"
+Check ("$([IO.File]::ReadAllLines("$app\app\glossary.txt", [Text.Encoding]::Default))" -eq $mine) "...and the user's words are restored"
 $err = Run (Release "2.0.0" $false) "2.1.0"
 Check ($err -like "*isn't version 2.1.0*") "a zip of another version is refused"
 
 $err = Run (Release "2.0.0" $false) "2.0.0"
 Check (-not $err) "a good release installs ($err)"
-Check ("$(Get-Content "$t\home\version.txt")" -eq "2.0.0" -and "$(Get-Content "$t\home\.update-done")" -eq "2.0.0") "version.txt and .update-done say 2.0.0"
-Check ((Get-FileHash "$t\home\CaptionsApp.ps1").Hash -eq (Get-FileHash "$src\CaptionsApp.ps1").Hash) "CaptionsApp.ps1 replaced"
-Check (Test-Path "$t\home\app\Profiles\balanced.yaml") "new folders created"
-Check (-not (Test-Path "$t\home\.update-backup")) "the backup doesn't stay after a good update"
-$g = Lines "$t\home\app\glossary.txt"
+Check ("$(Get-Content "$app\version.txt")" -eq "2.0.0" -and "$(Get-Content "$app\.update-done")" -eq "2.0.0") "version.txt and .update-done say 2.0.0"
+Check ((Get-FileHash "$app\CaptionsApp.ps1").Hash -eq (Get-FileHash "$src\CaptionsApp.ps1").Hash) "CaptionsApp.ps1 replaced"
+Check (Test-Path "$app\app\Profiles\balanced.yaml") "new folders created"
+Check (-not (Test-Path "$app\.update-backup")) "the backup doesn't stay after a good update"
+$g = Lines "$app\app\glossary.txt"
 Check ("$g" -eq "$mine NewWord = New") "glossary keeps the user's lines and adds only new words, not one the user turned off ($g)"
-Check (-not (Test-Path "$t\home\.update")) "temp folder cleaned"
+Check (-not (Test-Path "$app\.update")) "temp folder cleaned"
 
-Remove-Item "$t\home\.update-done"  # written by an install: it must not come back
+Remove-Item "$app\.update-done"  # written by an install: it must not come back
 $err = Run (Release "2.0.0" $false) "2.0.0"
-Check ("$(Lines "$t\home\app\glossary.txt")" -eq "$mine NewWord = New" -and -not (Test-Path "$t\home\.update-done")) "the same version again changes nothing"
+Check ("$(Lines "$app\app\glossary.txt")" -eq "$mine NewWord = New" -and -not (Test-Path "$app\.update-done")) "the same version again changes nothing"
 $err = Run (Release "1.5.0" $false) "1.5.0"
-Check (-not $err -and "$(Get-Content "$t\home\version.txt")" -eq "2.0.0" -and -not (Test-Path "$t\home\.update-done")) "a lower version is never installed ($err)"
+Check (-not $err -and "$(Get-Content "$app\version.txt")" -eq "2.0.0" -and -not (Test-Path "$app\.update-done")) "a lower version is never installed ($err)"
 $err = Run (Release "10.0.0" $false) "10.0.0"  # as text, "10.0.0" sorts before "2.0.0"
-Check (-not $err -and "$(Get-Content "$t\home\version.txt")" -eq "10.0.0") "10.0.0 is newer than 2.0.0 and installs ($err)"
+Check (-not $err -and "$(Get-Content "$app\version.txt")" -eq "10.0.0") "10.0.0 is newer than 2.0.0 and installs ($err)"
 Remove-Item $t -Recurse -Force
 "ALL PASSED"

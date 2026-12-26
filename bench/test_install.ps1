@@ -1,0 +1,68 @@
+# Offline check of install.ps1: the real script, its addresses and hash pointed at a small local zip laid out like the
+# engine's, in a folder in %TEMP%. Nothing is downloaded.
+# usage: powershell -NoProfile -ExecutionPolicy Bypass -File bench\test_install.ps1
+$ErrorActionPreference = "Stop"
+$t = Join-Path ([IO.Path]::GetTempPath()) "wt-install-test"
+$app = "$t\home-$([char]0x30C6)$([char]0x0141)"  # letters no single code page has: Windows' tar can't take them in a path
+function Check($ok, $what) { if (-not $ok) { throw "FAIL: $what" }; "ok: $what" }
+function Engine($name, $exe) {
+    [void](New-Item -ItemType Directory "$t\$name\audioWhisper\_internal", "$t\$name\toolchain", "$t\$name\Plugins")
+    foreach ($f in "audioWhisper\_internal\new.dll", "toolchain\ffmpeg.txt", "Plugins\theirs.py") { Set-Content "$t\$name\$f" "engine" }
+    if ($exe) { Set-Content "$t\$name\audioWhisper\audioWhisper.exe" "engine" }
+    & "$env:SystemRoot\System32\tar.exe" -a -cf "$t\$name.zip" -C "$t\$name" audioWhisper toolchain Plugins
+}
+function Broken-Home {  # an install whose program is gone, and a plugin of the app's own
+    if (Test-Path -LiteralPath $app) { Remove-Item -LiteralPath $app -Recurse -Force }
+    [void](New-Item -ItemType Directory "$app\app", "$app\audioWhisper", "$app\toolchain", "$app\Plugins")
+    Set-Content -LiteralPath "$app\audioWhisper\old.dll", "$app\toolchain\old.txt" "old"
+    Set-Content -LiteralPath "$app\Plugins\mine.py" "mine"
+}
+function Install($zip, $address) {
+    $text = [IO.File]::ReadAllText("$PSScriptRoot\..\app\install.ps1")
+    $url, $sha = '"https://[^"]+_win\.zip"', '\$sha256 = "[0-9A-F]{64}"'
+    if ([regex]::Matches($text, $url).Count -ne 3 -or [regex]::Matches($text, $sha).Count -ne 1) { throw "FAIL: install.ps1's addresses and hash were not found" }
+    $text = ($text -replace $url, "`"$(([Uri]"$t\$address").AbsoluteUri)`"") -replace $sha, "`$sha256 = `"$((Get-FileHash "$t\$zip").Hash)`""
+    [IO.File]::WriteAllText("$app\app\install.ps1", $text)
+    Remove-Item -LiteralPath "$app\.install-error.txt" -ErrorAction SilentlyContinue  # as the app does
+    Push-Location
+    & "$app\app\install.ps1"
+    Pop-Location
+    "$(Get-Content -LiteralPath "$app\.install-error.txt" -ErrorAction SilentlyContinue)"
+}
+function Here($f) { Test-Path -LiteralPath "$app\$f" }
+function Expand-Archive { throw "tar didn't unpack it" }  # the slow way out, for a zip Windows' tar can't unpack
+
+if (Test-Path $t) { Remove-Item $t -Recurse -Force }
+Engine "good" $true
+Engine "noexe" $false
+
+Broken-Home
+$err = Install "good.zip" "good.zip"
+Check (-not $err -and (Here "audioWhisper\audioWhisper.exe")) "an engine folder without its program is installed again ($err)"
+Check ((Here "audioWhisper\_internal\new.dll") -and -not (Here "audioWhisper\old.dll")) "...as a whole, not mixed with the old one"
+Check ((Here "toolchain\ffmpeg.txt") -and -not (Here "toolchain\old.txt")) "...its toolchain too"
+Check ((Here "Plugins\mine.py") -and -not (Here "Plugins\theirs.py")) "...and the app's own files stay"
+Check (-not ((Here "engine-download.zip") -or (Here ".install") -or (Here ".install-step"))) "...and the download and temp folder don't"
+
+# antivirus takes the program while it is unpacked: the zip was whole (its hash matched), so it stays for the next try
+Broken-Home
+$err = Install "noexe.zip" "noexe.zip"
+Check ($err -like "*antivirus*" -and $err -notlike "*delete*" -and (Here "engine-download.zip")) "a program gone after unpacking: says why, keeps the download ($err)"
+
+# ...or right after it is moved into place
+Broken-Home
+$err = & {
+    function Move-Item {
+        param([Parameter(ValueFromPipeline)]$Item, $Destination)
+        process {
+            Microsoft.PowerShell.Management\Move-Item -LiteralPath $Item.FullName -Destination $Destination
+            Remove-Item -LiteralPath "$Destination\audioWhisper\audioWhisper.exe" -ErrorAction SilentlyContinue
+        }
+    }
+    Install "good.zip" "good.zip"
+}
+Check ($err -like "*antivirus*" -and (Here "engine-download.zip")) "a program gone after the move: says why, keeps the download ($err)"
+$err = Install "good.zip" "nowhere.zip"  # allowed now; the address answers nothing, so only the kept download can do it
+Check (-not $err -and (Here "audioWhisper\audioWhisper.exe")) "...and the next Install uses it, without downloading again ($err)"
+Remove-Item $t -Recurse -Force
+"ALL PASSED"

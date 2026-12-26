@@ -3,7 +3,7 @@
 # - Waits for the browser first: if it isn't running at engine start, per-app capture fails and the engine
 #   sits "ready" with no audio. (Once running, the engine reconnects by itself when the browser restarts.)
 # - Downloads the mode's models first (resumable; the engine's own downloader often fails, see below).
-# - Starts the engine again if it crashes (gives up after 3 quick crashes in a row).
+# - Starts the engine again if it crashes (gives up after 3 crashes in a row, each before it was ready or within a minute after).
 # - Copies this console's text to .captions-log every second: the app's Log panel shows it. Not by piping the
 #   engine's output: the engine (PyInstaller, ignores PYTHON* variables) then buffers it and fails on Japanese text.
 # It never kills the engine: force-killing an engine that holds CUDA models can leave a stuck process
@@ -117,13 +117,14 @@ $noise = '^(triton\\windows_utils\.py:\d+: UserWarning: Failed to find CUDA\.|\s
 # only that a line was heard
 function Hide-Said($t) { $t -replace '(Transcribe(?: \(OSC\))?|skipping\.\.\. result):[^\r\n]*', '$1: (text hidden)' }
 $script:logText = $null
-$script:readyLines = $null  # "now ready" lines in the console when the engine (re)started; $null: ready, or no engine yet
+$script:readyAt = $null  # when this run of the engine said it was ready
 function Save-Log {
     $t = [W.Con]::Text()
     if ($null -eq $t -or $t -eq $script:logText) { return }
     $script:logText = $t
-    if ($null -ne $script:readyLines -and ([regex]::Matches($t, "Whispering Tiger is now ready!")).Count -gt $script:readyLines) {
-        $script:readyLines = $null
+    # this run's own line, below the last run's end (counting the lines missed one when an older one scrolled away)
+    if (-not $script:readyAt -and ($t -split "The caption engine stopped \(")[-1].Contains("Whispering Tiger is now ready!")) {
+        $script:readyAt = Get-Date
         Set-Content -LiteralPath ".captions-ready" -Value ""  # the app: "On" (until then "Starting": the engine loads for ~1 min)
     }
     $t = Hide-Said ((@($t -split "`r`n") -notmatch $noise) -join "`r`n")
@@ -152,9 +153,11 @@ $translator = @{
     balanced = @{ Label = "translator (MiLMMT-1B)"; File = "MiLMMT-46/MiLMMT-46-1B-v1.0.zip"; Size = 1578663629; Into = "milmmt\MiLMMT-46-1B-v1.0"
                   Sha = "CE9F7FC1782D075D0234363217B7BADB2CC385667FC6FE11F24704E81CAFF760"
                   Done = "milmmt_ct2\MiLMMT-46-1B-v1.0\model.bin", "milmmt\MiLMMT-46-1B-v1.0\model.safetensors" }
-    accurate = @{ Label = "translator (MiLMMT-4B)"; File = "MiLMMT-46/MiLMMT-46-4B-v1.0.zip"; Size = 6761091060; Into = "milmmt\MiLMMT-46-4B-v1.0"
+    # Peak: bytes on the disk at once while it converts: the original (8.0 GB), its text-only copy (7.2 GB, only then) and
+    # the result (3.6 GB). Raw: the original's last file
+    accurate = @{ Label = "translator (MiLMMT-4B)"; File = "MiLMMT-46/MiLMMT-46-4B-v1.0.zip"; Size = 6761091060; Into = "milmmt\MiLMMT-46-4B-v1.0"; Peak = 20400000000
                   Sha = "13CFB1DB5585C77CF0220D6BE6B51EEC084D296B3E4C851F7D8E9D3FE026CA7C"
-                  Done = "milmmt_ct2\MiLMMT-46-4B-v1.0\model.bin", "milmmt\MiLMMT-46-4B-v1.0\model-00002-of-00002.safetensors" }
+                  Done = "milmmt_ct2\MiLMMT-46-4B-v1.0\model.bin"; Raw = "milmmt\MiLMMT-46-4B-v1.0\model-00002-of-00002.safetensors" }
     lite     = @{ Label = "translator (NLLB-600M)"; File = "NLLB-200/CT2/small.zip"; Size = 1379215064; Into = "nllb200_ct2"
                   Sha = "54188E59E5267329996F93A559BEFC0C14C09EF6A4F5F4E9645B0DA94E380D47"; Done = "nllb200_ct2\small\model.bin" }
 }
@@ -180,14 +183,18 @@ function Get-Model($m) {
     $null = New-Item -ItemType Directory $dir -Force
     $size = { [long](Get-Item -LiteralPath $zip -ErrorAction SilentlyContinue).Length }
     if ((& $size) -gt $m.Size) { Remove-Item -LiteralPath $zip }
-    # room for the zip and what it unpacks to (MiLMMT's conversion comes after the zip is deleted, and is smaller);
-    # a single file is only moved
+    $tmp = "$dir\.unpack"  # one cut short is of no use, and its room is needed
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    # room for the zip and what it unpacks to (a single file is only moved), or for converting it, less what is there
     $drive = try { [IO.DriveInfo](Resolve-Path -LiteralPath $dir).ProviderPath } catch { $null }  # none for a network (UNC) path: no check
-    $need = $(if ($m.Url) { 1 } else { 2 }) * $m.Size + 1GB - (& $size)
+    $need = 1GB + $(if ($m.Peak) {
+        $m.Peak - (Get-ChildItem -LiteralPath .cache -Recurse -File | Where-Object { $_.FullName -like "*\$(Split-Path $m.Into -Leaf)*" } | Measure-Object Length -Sum).Sum
+    } else { $(if ($m.Url) { 1 } else { 2 }) * $m.Size - (& $size) })
     if ($drive -and $drive.AvailableFreeSpace -lt $need) {
         Write-Host ("Not enough disk space: the {0} needs about {1:0} GB free on {2}" -f $m.Label, [Math]::Ceiling($need / 1GB), $drive.Name)
         return "Not enough disk space"
     }
+    if ($m.Raw -and (Test-Path -LiteralPath ".cache\$($m.Raw)")) { return }  # only to be converted: the plugin does that
     Write-Host ("Downloading the {0} ({1}, only the first time)..." -f $m.Label, $(if ($m.Size -lt 1GB) { "{0:0} MB" -f ($m.Size / 1MB) } else { "{0:0.0} GB" -f ($m.Size / 1GB) }))
     Set-Content -LiteralPath ".captions-download" -Value "$($m.Label)`t$zip`t$($m.Size)"
     foreach ($url in $urls) {
@@ -211,8 +218,6 @@ function Get-Model($m) {
     } elseif ($ok) {
         # unpacked beside, then moved in: an unpack cut short (Stop, the window closed, a full disk) leaves no model
         # file that counts as there, so the next Start unpacks again instead of running a broken model
-        $tmp = "$dir\.unpack"
-        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         $null = New-Item -ItemType Directory $tmp
         & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $tmp
         if ($LASTEXITCODE -eq 0) {
@@ -222,7 +227,7 @@ function Get-Model($m) {
             }
         }
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-        $ok = [bool]($m.Done | Where-Object { Test-Path -LiteralPath ".cache\$_" })
+        $ok = [bool](@($m.Done) + $m.Raw | Where-Object { $_ -and (Test-Path -LiteralPath ".cache\$_") })
     }
     if ($ok -or (-not $good -and (& $size) -ge $m.Size)) { Remove-Item -LiteralPath $zip -ErrorAction SilentlyContinue }  # done, or damaged (a good zip that did not unpack, disk full, stays for the next Start)
     Remove-Item -LiteralPath ".captions-download" -ErrorAction SilentlyContinue
@@ -324,9 +329,8 @@ while (-not $downloadFailed) {
 
     Write-Profile (Resolve-Path -LiteralPath $ProfilePath).Path $process $device $limit $cpuThreads
 
-    $started = Get-Date
     Remove-Item -LiteralPath ".captions-ready" -ErrorAction SilentlyContinue
-    $script:readyLines = ([regex]::Matches("$([W.Con]::Text())", "Whispering Tiger is now ready!")).Count
+    $script:readyAt = $null
     $engine = Start-Process -FilePath "audioWhisper\audioWhisper.exe" -ArgumentList "--config", "`"$ProfilePath`"" -NoNewWindow -PassThru
     $null = $engine.Handle  # keep the handle so ExitCode is available later
     $polls = 0
@@ -339,9 +343,9 @@ while (-not $downloadFailed) {
         }
     }
 
-    if (((Get-Date) - $started).TotalSeconds -lt 60) { $quickCrashes++ } else { $quickCrashes = 0 }
+    if (-not $script:readyAt -or ((Get-Date) - $script:readyAt).TotalSeconds -lt 60) { $quickCrashes++ } else { $quickCrashes = 0 }
     if ($quickCrashes -ge 3) {
-        Write-Host "`nThe caption engine stopped 3 times right after starting. See the messages above."
+        Write-Host "`nThe caption engine stopped 3 times in a row, before it was ready or soon after. See the messages above."
         Save-Log; Set-Content -LiteralPath ".captions-failed" -Value "The engine keeps crashing"  # the app shows this and its Log panel
         break
     }

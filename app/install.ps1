@@ -41,13 +41,18 @@ if ($hash -ne $sha256) {
 Set-Content -LiteralPath ".install-step" -Value "unpack"
 if (Test-Path -LiteralPath ".install") { Remove-Item -LiteralPath ".install" -Recurse -Force }
 $tmp = New-Item -ItemType Directory ".install"
-& $tar -xf $zip -C $tmp.FullName
+& $tar -xf $zip -C ".install"  # not the full path: Windows' tar can't open one with letters outside the PC's code page
 if ($LASTEXITCODE -ne 0) { Expand-Archive -LiteralPath $zip -DestinationPath $tmp.FullName -Force }
 $exe = Get-ChildItem -LiteralPath $tmp.FullName -Recurse -Filter "audioWhisper.exe" | Select-Object -First 1
-if (-not $exe) { throw "The download has no audioWhisper.exe; delete $zip and press Install again." }
+# the zip's hash matched, so it had the program: something on this PC took it. The zip stays, the next Install unpacks it again
+$taken = "The engine's program, audioWhisper.exe, disappeared while it was installed: most likely your antivirus removed it. Allow it there first (the download is kept)."
+if (-not $exe) { throw $taken }
+# An audioWhisper\ that lost its program would keep the new one from moving in; its toolchain\ may have lost files too
+foreach ($d in $exe.Directory.Name, "toolchain") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
 # Keep this app's own files (Plugins\, Profiles\, ...) where names clash.
 # audioWhisper\ last: its .exe is what counts as installed, so a move that fails before it (toolchain\ locked by
 # antivirus) runs again on the next Install instead of leaving the engine without ffmpeg
 Get-ChildItem -LiteralPath $exe.Directory.Parent.FullName -Force | Where-Object { -not (Test-Path -LiteralPath $_.Name) } |
     Sort-Object { $_.Name -eq $exe.Directory.Name } | Move-Item -Destination $top
+if (-not (Test-Path -LiteralPath "audioWhisper\audioWhisper.exe")) { throw $taken }
 Remove-Item -LiteralPath ".install", $zip, ".install-step" -Recurse -Force
