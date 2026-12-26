@@ -1,7 +1,7 @@
 # Offline check: a final equal to a recent or in-flight draft reuses that draft's translation (no second model run),
 # and a queued line keeps the language it was spoken in when spoken "Auto" switches.
 # usage: python bench/test_translator.py
-import hashlib, importlib.util, io, json, os, re, struct, sys, tempfile, threading, time, types
+import contextlib, hashlib, importlib.util, io, json, os, re, struct, sys, tempfile, threading, time, types
 
 sys.modules["Plugins"] = types.SimpleNamespace(Base=object)
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Plugins", "subtitle_display_plugin.py")
@@ -223,7 +223,8 @@ assert box and isinstance(box[0], EOFError), f"a cut-off model.bin was not refus
 assert cut_unchanged and cut_files == ["model.bin"], f"a failed copy left its temp file: {cut_files}"
 
 
-# MiLMMT 4B's conversion goes through a text-only copy (7.8 GB): neither that nor the half-made result stays, whether the
+# The conversions. The 1B's reads the original itself.
+# The 4B's goes through a text-only copy (7.8 GB): neither that nor the half-made result stays, whether the
 # conversion worked, ran out of disk while it converted, or while it wrote the copy. The real loader and text_only run,
 # with stand-ins for the engine's downloader, safetensors and ctranslate2's converter.
 class SafeOpen:
@@ -263,18 +264,21 @@ fakes_4b = {"ctranslate2": types.SimpleNamespace(get_cuda_device_count=lambda: 0
             "safetensors.torch": types.SimpleNamespace(save_file=save_file), "Models": types.SimpleNamespace(),
             "Models.TextTranslation": types.SimpleNamespace(texttranslate_milmmt=milmmt)}
 saved = {k: sys.modules.get(k) for k in fakes_4b}, sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, sys.stdout, sys.stderr
+saved_1b = sdp.MILMMT_HF_DIR, sdp.MILMMT_CT2_DIR
 log, results = io.StringIO(), {}
 try:
     sys.modules.update(fakes_4b)
     sys.stdout = sys.stderr = log
-    for stage in "copy", "convert", "done":
+    for stage in "copy", "convert", "done", "1B":
+        big = stage != "1B"
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as top:
             sources = []
-            sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR = os.path.join(top, "hf"), os.path.join(top, "ct2")
+            sdp.MILMMT4B_HF_DIR = sdp.MILMMT_HF_DIR = os.path.join(top, "hf")
+            sdp.MILMMT4B_CT2_DIR = sdp.MILMMT_CT2_DIR = os.path.join(top, "ct2")
             os.mkdir(sdp.MILMMT4B_HF_DIR)
-            put(sdp.MILMMT4B_HF_DIR, "config.json", json.dumps(config_4b).encode())
+            put(sdp.MILMMT4B_HF_DIR, "config.json", json.dumps(config_4b if big else config_1b).encode())
             put(sdp.MILMMT4B_HF_DIR, "model.safetensors", b"weights")
-            loaded = p._load_milmmt(big=True) is not None
+            loaded = p._load_milmmt(big=big) is not None
             results[stage] = loaded, sources, sorted(os.listdir(top)), get(sdp.MILMMT4B_HF_DIR, "model.safetensors")
 finally:
     for k, v in saved[0].items():
@@ -283,11 +287,26 @@ finally:
         else:
             sys.modules[k] = v
     sdp.MILMMT4B_HF_DIR, sdp.MILMMT4B_CT2_DIR, sys.stdout, sys.stderr = saved[1:]
+    sdp.MILMMT_HF_DIR, sdp.MILMMT_CT2_DIR = saved_1b
 said = log.getvalue()
 text_weights = [b'{"model.norm": "language_model.model.norm"}']  # the text part only, without its prefix
 assert results["done"] == (True, text_weights, ["ct2", "hf"], b"weights"), f"the 4B's conversion: {results['done']}\n" + said
 assert results["convert"] == (False, text_weights, ["hf"], b"weights"), f"a failed conversion left files: {results['convert']}\n" + said
 assert results["copy"] == (False, [], ["hf"], b"weights"), f"a failed text-only copy stayed: {results['copy']}\n" + said
+assert results["1B"] == (True, [b"weights"], ["ct2", "hf"], b"weights"), f"the 1B's conversion: {results['1B']}\n" + said
+
+
+# A MiLMMT that loads but can't translate (no GPU memory left): NLLB takes over, and the words the app looks for are printed
+def no_memory(*args):
+    raise RuntimeError("CUDA out of memory")
+
+
+stub = types.SimpleNamespace(fast_model="milmmt", milmmt=None, fast=None, _load_milmmt=lambda big: "MiLMMT",
+                             _milmmt_translate=no_memory, _load_fast=lambda: "NLLB", _work_loop=lambda *args: None)
+log = io.StringIO()
+with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+    sdp.PluginTranslator._fast_loop(stub)
+assert stub.fast == "NLLB" and "MiLMMT translator unavailable" in log.getvalue(), f"a MiLMMT that can't translate: {stub.fast}\n" + log.getvalue()
 
 
 class Stub(sdp.PluginTranslator):

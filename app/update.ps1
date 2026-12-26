@@ -76,7 +76,7 @@ try {
             # add lines whose word (left of " = ", or the whole line) the user's file doesn't have; skip comments.
             # A line the user turned off with # counts as there: else every update would bring it back
             $key = { param($l) ($l.TrimStart().TrimStart('#') -split '=', 2)[0].Trim() }
-            $path = (Resolve-Path -LiteralPath $f).Path
+            $path = (Resolve-Path -LiteralPath $f).ProviderPath  # .Path of a network folder is no file name
             # saved by hand as ANSI or Shift-JIS: read in the PC's code page, so the rewrite below (UTF-8) keeps its words
             $mine = @(try { [IO.File]::ReadAllLines($path, (New-Object Text.UTF8Encoding $false, $true)) } catch [Text.DecoderFallbackException] { [IO.File]::ReadAllLines($path, [Text.Encoding]::Default) })
             $have = @{}; foreach ($l in $mine) { $have[(& $key $l)] = 1 }

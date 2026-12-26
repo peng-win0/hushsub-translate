@@ -171,7 +171,7 @@ $win.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::Backg
 if (-not $words.Text -or $words.SelectedText -ne $words.Text) { throw "menus: Select All selected '$($words.SelectedText)' of '$($words.Text)'" }
 Set-Content "$PSScriptRoot\ok.txt" "ok"
 '@))
-    if ($installed) { $patches += , @('function Engine-Installed { Test-Path -LiteralPath "audioWhisper\audioWhisper.exe" }', 'function Engine-Installed { $true }') }
+    if ($installed) { $patches += , @('function Engine-Installed { (Test-Path -LiteralPath "audioWhisper\audioWhisper.exe", "audioWhisper\_internal") -notcontains $false }', 'function Engine-Installed { $true }') }
     foreach ($p in $patches) {
         if (-not $s.Contains($p[0])) { Fail "CaptionsApp.ps1 changed, update this test: $($p[0])" }
         $s = $s.Replace($p[0], $p[1])
