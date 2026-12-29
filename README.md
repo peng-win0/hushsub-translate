@@ -137,7 +137,7 @@ published hash either.
 Save both in one folder, open PowerShell there and run this, with your version's number:
 
 ```powershell
-(Get-FileHash .\hushsub-translate-1.8.0.zip -Algorithm SHA256).Hash -eq (Get-Content .\SHA256SUMS -Raw).Substring(0, 64)
+(Get-FileHash .\hushsub-translate-1.9.0.zip -Algorithm SHA256).Hash -eq (Get-Content .\SHA256SUMS -Raw).Substring(0, 64)
 ```
 
 `True` means your ZIP is the file the release page lists: it wasn't damaged on the way, and it isn't a different
@@ -147,7 +147,7 @@ from this repository's tag, install the [GitHub CLI](https://cli.github.com), si
 needs a GitHub account) and run:
 
 ```powershell
-gh attestation verify .\hushsub-translate-1.8.0.zip --repo peng-win0/hushsub-translate --source-ref refs/tags/v1.8.0
+gh attestation verify .\hushsub-translate-1.9.0.zip --repo peng-win0/hushsub-translate --source-ref refs/tags/v1.9.0
 ```
 
 It says `Verification succeeded!` when the ZIP matches the signed build record that GitHub Actions made from that
