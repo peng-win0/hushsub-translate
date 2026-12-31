@@ -4,7 +4,7 @@
 engine's speech recognizer, Whisper, writes down each line it hears. For each line, the plugin:
 
 - swaps in your words (`app/glossary.txt`) and drops lines Whisper made up (`app/fake-lines.txt`);
-- translates the line on the graphics card (CPU mode: the processor) with the mode's model;
+- translates the line on the graphics card (Mini and CPU mode: the processor) with the mode's model;
 - draws it over the screen in the style set in the app.
 
 Captions stay in memory only: the last 1,000 lines, for scrolling back, gone when captions stop.

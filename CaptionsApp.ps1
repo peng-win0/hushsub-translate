@@ -82,6 +82,7 @@ $modes = [ordered]@{
     Balanced = @{ Profile = "balanced"; GB = 3.9; Text = "~1 s, good translation" }
     Fast     = @{ Profile = "fast";     GB = 3.2; Text = "~1.4 s, a second model for Japanese-English (NLLB: non-commercial use only)" }
     Lite     = @{ Profile = "lite";     GB = 2.7; Text = "~0.8 s, basic translation (NLLB: non-commercial use only)" }
+    Mini     = @{ Profile = "mini";     GB = 1.7; Text = "~1.2 s, Lite with its translator on the processor (NLLB: non-commercial use only)" }
     CPU      = @{ Profile = "cpu";      GB = 0;   Text = "~1.3 s, misses more words (NLLB: non-commercial use only)" }
     # last, so Pick-Mode's memory loop stops at CPU first: only picked without a usable NVIDIA card
     "AMD/Intel" = @{ Profile = "vulkan"; GB = 0; Text = "Whisper large-v3-turbo on the graphics card (NLLB: non-commercial use only)" }
@@ -94,7 +95,7 @@ $models = [ordered]@{
     "Language detection"           = @{ Use = "nothing (safe to remove)"; Paths = "lid"; Done = "lid\lid218e.bin" }
     "MiLMMT-4B translation"        = @{ Use = "Accurate"; Paths = "milmmt\MiLMMT-46-4B-v1.0*", "milmmt_ct2\MiLMMT-46-4B-v1.0*"; Done = "milmmt_ct2\MiLMMT-46-4B-v1.0\model.bin" }
     "MiLMMT-1B translation"        = @{ Use = "Balanced"; Paths = "milmmt\MiLMMT-46-1B-v1.0*", "milmmt_ct2\MiLMMT-46-1B-v1.0*"; Done = "milmmt_ct2\MiLMMT-46-1B-v1.0\model.bin" }
-    "NLLB-600M translation"        = @{ Use = $(if ($amdIntel) { "Fast, Lite, CPU and AMD/Intel" } else { "Fast, Lite and CPU" }); Paths = "nllb200_ct2"; Done = "nllb200_ct2\small\model.bin" }
+    "NLLB-600M translation"        = @{ Use = $(if ($amdIntel) { "Fast, Lite, Mini, CPU and AMD/Intel" } else { "Fast, Lite, Mini and CPU" }); Paths = "nllb200_ct2"; Done = "nllb200_ct2\small\model.bin" }
     "LFM2-350M translation"        = @{ Use = "Fast"; Paths = "lfm2_enjp"; Done = "lfm2_enjp\LFM2-350M-ENJP-MT\model.safetensors" }
 }
 $budgets = "Auto", "25", "50", "75", "100"
@@ -247,7 +248,7 @@ function Pick-Mode($b, $gpu, $extraFreeGB = 0) {
         if ($m -eq $script:ceiling) { $allowed = $true }
         if ($allowed -and $modes[$m].GB -le $limit -and -not ($b -eq "Auto" -and $m -eq "Accurate")) { return $m }
     }
-    "CPU"  # not even Lite fits (an AMD/Intel card beside a usable NVIDIA one isn't tried)
+    "CPU"  # not even Mini fits (an AMD/Intel card beside a usable NVIDIA one isn't tried)
 }
 
 function Save-Settings {
@@ -320,16 +321,19 @@ function Stop-Captions {
 
 function Check-Auto {
     # Auto: step down one mode if the GPU memory stays full (another app started) or this GPU translates too slowly.
-    # Not below Lite: CPU and AMD/Intel are what Pick-Mode gives without room or without NVIDIA.
-    if ($script:budget -ne "Auto" -or $script:restart -or -not $script:running -or $script:running -in "Lite", "CPU", "AMD/Intel") { return }
+    # Lite and Mini only make room: Mini's translator, on the processor, is no cure for a slow one. Nothing is below CPU.
+    if ($script:budget -ne "Auto" -or $script:restart -or -not $script:running -or $script:running -in "CPU", "AMD/Intel") { return }
     $gpu = Get-Gpu
     $script:full = if ($gpu -and $gpu.Free -lt 0.25) { $script:full + 1 } else { 0 }
     $ms = 0
     [void][int]::TryParse("$(Get-Content -LiteralPath '.captions-stats' -ErrorAction SilentlyContinue)", [ref]$ms)
-    $why = if ($script:full -ge 3) { "GPU memory full" } elseif ($ms -gt $slowMs) { "this GPU took $ms ms per line in $script:running" }
+    $why = if ($script:full -ge 3) { "GPU memory full" } elseif ($ms -gt $slowMs -and $script:running -notin "Lite", "Mini") { "this GPU took $ms ms per line in $script:running" }
     if (-not $why) { return }
     $names = @($modes.Keys)
-    $script:ceiling = $names[$names.IndexOf($script:running) + 1]
+    $next = $names[$names.IndexOf($script:running) + 1]
+    # no 445 MB download in the middle of a game: CPU mode only when its Whisper is here already
+    if ($next -eq "CPU" -and -not (Test-Path -LiteralPath ".cache\$($models["Speech recognition, small"].Done)")) { return }
+    $script:ceiling = $next
     $script:note = "Auto stepped down: $why."
     $script:full = 0
     $script:restart = $true
@@ -1531,7 +1535,7 @@ Fill-Table $win.FindName("LicenseRows") @(
     , @("The app, Whispering Tiger", "Everything", "MIT")
     , @("Whisper large-v3-turbo, small", "All modes", "MIT")
     , @("MiLMMT-46", "Balanced, Accurate", "Gemma Terms of Use")
-    , @("NLLB-200 600M", "Fast, Lite, CPU$(if ($amdIntel) { ', AMD/Intel' })", "CC-BY-NC 4.0: non-commercial use only")
+    , @("NLLB-200 600M", "Fast, Lite, Mini, CPU$(if ($amdIntel) { ', AMD/Intel' })", "CC-BY-NC 4.0: non-commercial use only")
     if ($amdIntel) { , @("whisper.cpp (hushwhisper.exe)", "AMD/Intel", "MIT") }
     , @("LFM2-350M", "Fast", "LFM Open License 1.0: commercial use for organizations under `$10M yearly revenue")
     , @("Silero VAD (voice detector)", "All modes", "MIT")
@@ -1553,7 +1557,7 @@ function Show-About {
     Add-Point $p $ok On "The log hides what was said. Its Copy hides your folder, user and device names."
     $m = Current-Mode; $note = $win.FindName("ModeLicense")
     $note.Visibility = if ($m) { "Visible" } else { "Collapsed" }
-    if ($m -in "Fast", "Lite", "CPU", "AMD/Intel") {
+    if ($m -in "Fast", "Lite", "Mini", "CPU", "AMD/Intel") {
         $note.Text = "$m mode uses NLLB-200: non-commercial use only. For work, " +
                      $(if ($gpu) { "pick a GPU use that gives Balanced or Accurate." } else { "use a PC with an NVIDIA graphics card (Balanced or Accurate)." })
         $note.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, "T_Busy")

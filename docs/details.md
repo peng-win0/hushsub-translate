@@ -159,14 +159,14 @@ it is trimmed.
   with its SHA-256 hash, and GitHub keeps a signed build record for it, so people who download by hand can check it
   (the README's [Check your download](../README.md#check-your-download)).
 - **Model licenses.** For business use, pick Balanced or Accurate (a GPU use setting that gives one, on cards with
-  6 GB or more). Fast, Lite and CPU use NLLB-200, which is licensed for non-commercial use only. The app itself is
-  MIT-licensed. Check each license below with your legal team.
+  6 GB or more). Fast, Lite, Mini and CPU use NLLB-200, which is licensed for non-commercial use only. The app
+  itself is MIT-licensed. Check each license below with your legal team.
 
 | Model | Used by | License |
 |---|---|---|
 | Whisper large-v3-turbo, small | All modes (small: CPU) | MIT |
 | MiLMMT-46 (1B, 4B) | Balanced, Accurate | Gemma Terms of Use |
-| NLLB-200 600M | Fast, Lite, CPU | CC-BY-NC 4.0: non-commercial only |
+| NLLB-200 600M | Fast, Lite, Mini, CPU | CC-BY-NC 4.0: non-commercial only |
 | LFM2-350M-ENJP-MT | Fast | LFM Open License v1.0: commercial use for organizations under $10M yearly revenue |
 | Silero VAD 6 (voice detector) | All modes | MIT |
 
@@ -209,7 +209,7 @@ way the app uses the engine. The details:
 The [Whispering Tiger](https://github.com/Sharrnah/whispering) engine (v1.3.20.1) captures the audio: the browser's,
 the speakers' (loopback), or the microphone's. It decodes it with the ffmpeg that comes with its download, and
 transcribes it with Whisper large-v3-turbo (Whisper small in CPU mode). Then `Plugins/subtitle_display_plugin.py`
-translates each line on the graphics card (in CPU mode, the processor) and draws the captions over the screen.
+translates each line on the graphics card (in Mini and CPU mode, the processor) and draws the captions over the screen.
 On the graphics card, and in CPU mode with Live line off, it also starts Whisper 0.1 s after the speech stops,
 instead of waiting for the engine's full pause. The engine uses that result if no new speech comes before the pause ends.
 
@@ -223,7 +223,7 @@ instead of waiting for the engine's full pause. The engine uses that result if n
 | `app/install.ps1` | Downloads and checks the engine. |
 | `app/captions.ps1` | Runs the engine: downloads the mode's models, waits for the browser, speakers or microphone, and restarts the engine after a crash. |
 | `app/update.ps1` | Installs a newer GitHub release (`version.txt`) after checking its version and scripts. |
-| `app/Profiles/*.yaml` | Engine settings for Accurate, Balanced, Fast, Lite and CPU, and `vulkan.yaml` for an AMD/Intel mode that is still off. The engine rewrites its profile when it starts, so close it before editing one. An update replaces these files: keep a copy of your changes. |
+| `app/Profiles/*.yaml` | Engine settings for Accurate, Balanced, Fast, Lite, Mini and CPU, and `vulkan.yaml` for an AMD/Intel mode that is still off. The engine rewrites its profile when it starts, so close it before editing one. An update replaces these files: keep a copy of your changes. |
 | `app/glossary.txt` | Your words: names and terms the translator or speech recognition gets wrong (for example product or team names). They are swapped in before translation, in every spoken language. Edit them under Your words; they apply from the next line. |
 | `app/fake-lines.txt` | Lines Whisper makes up during silence or music, like "Thanks for watching". A caption that is exactly one of them is dropped. Add your own. To turn one off, put `#` before it (an update adds a deleted line back). |
 | `app/fonts/` | Google Sans Flex, the app's font. |

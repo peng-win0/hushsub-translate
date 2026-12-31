@@ -167,6 +167,7 @@ $translator = @{
                   Sha = "54188E59E5267329996F93A559BEFC0C14C09EF6A4F5F4E9645B0DA94E380D47"; Done = "nllb200_ct2\small\model.bin" }
 }
 $translator.fast = $translator.lite  # + LFM2, which the plugin fetches from Hugging Face
+$translator.mini = $translator.lite
 $translator.cpu = $translator.lite
 $translator.vulkan = $translator.lite
 # AMD/Intel mode: the plugin's Whisper program (whisper.cpp with Vulkan, built from runner/ by this repo's public
