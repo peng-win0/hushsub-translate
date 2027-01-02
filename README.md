@@ -87,11 +87,12 @@ the App page until it says Accurate (100% on an 8 GB card).
 | Balanced | about 1 s | 3.9 GB | Good (MiLMMT-46-1B). Auto's pick on 8 GB cards. |
 | Fast | about 1.4 s | 3.2 GB | LFM2 for Japanese and English, NLLB for the rest. Auto's pick on 6 GB cards. |
 | Lite | about 0.8 s | 2.7 GB | Basic (NLLB-600M). Auto's pick on 4 GB cards. |
+| Mini | about 1.2 s | 1.7 GB | Basic (NLLB-600M), done by the processor. Auto's pick when a game leaves about 2 GB free. |
 | CPU | about 1.3 s | none | Basic (NLLB-600M). Its speech recognition, Whisper small, misses more words. |
 
 Delay is how long after speech the caption shows, measured on an RTX 4060 Laptop with the Live line off.
 
-For work, use Balanced or Accurate. Fast, Lite and CPU use NLLB, which is licensed for non-commercial use only.
+For work, use Balanced or Accurate. Fast, Lite, Mini and CPU use NLLB, which is licensed for non-commercial use only.
 
 ## Troubleshooting
 

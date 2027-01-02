@@ -1,6 +1,6 @@
 # TEMPORARY translation eval (copied into Plugins/ only for a run by bench/mt/mt-run.sh; active while ../mt_eval.flag exists).
 # MiLMMT-46-4B (int8 weights, CTranslate2) vs the live MiLMMT-1B CT2. (CAT-Translate, rejected 2026-10-03: in git history.)
-# MT_RUNNERS (comma list, default milmmt,milmmt4b) also takes nllb (Fast/Lite/CPU today), milmmt_int8, hymt2, hymt2_8bit.
+# MT_RUNNERS (comma list, default milmmt,milmmt4b) also takes nllb (Fast/Lite/Mini/CPU today), milmmt_int8, hymt2, hymt2_8bit.
 # Items: {"ja", "ref"}, or {"text", "src" (an NLLB code), "ref"} for other languages (FLEURS: bench/mt/fleurs_mt.py).
 # mt_eval.flag holds two lines: the sentences JSON path and the output JSON path.
 import json
@@ -87,7 +87,7 @@ def milmmt_runner(name="MiLMMT-46-1B-v1.0", compute="bfloat16"):
 
 
 def nllb_runner():
-    """The plugin's own NLLB call (Fast, Lite and CPU modes)."""
+    """The plugin's own NLLB call (Fast, Lite, Mini and CPU modes)."""
     import ctranslate2
     from transformers import AutoTokenizer
     path = os.path.join(CACHE, "nllb200_ct2", "small")

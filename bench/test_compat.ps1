@@ -10,7 +10,7 @@ foreach ($name in "Get-Gpu", "Other-Gpu", "Gpu-Problem", "Pick-Mode", "Check-Aut
     Invoke-Expression $fn.Extent.Text
 }
 foreach ($s in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and
-                                     "$($n.Left)" -in '$languages', '$modes', '$autoPercent', '$headroomGB', '$slowMs', '$amdIntel', '$browsers' }, $true)) {
+                                     "$($n.Left)" -in '$languages', '$modes', '$models', '$autoPercent', '$headroomGB', '$slowMs', '$amdIntel', '$browsers' }, $true)) {
     Set-Variable "$($s.Left)".TrimStart('$') (Invoke-Expression $s.Right.Extent.Text)
 }
 function Fail($what) { "FAIL: $what"; exit 1 }
@@ -26,13 +26,14 @@ $script:smi = $null
 if ($null -ne (Get-Gpu)) { Fail "no GPU" }
 "gpu ok"
 
-# modes: the best that fits; CPU without a usable NVIDIA GPU or when not even Lite fits
+# modes: the best that fits; CPU without a usable NVIDIA GPU or when not even Mini fits
 $script:ceiling = $null
 $gpu8 = @{ Name = "RTX 4060"; Total = 8; Free = 7.6; Driver = 581; Cap = 8.9 }
-foreach ($case in @(@("Auto", $gpu8, "Balanced"), @("100", $gpu8, "Accurate"), @("25", $gpu8, "CPU"),
+foreach ($case in @(@("Auto", $gpu8, "Balanced"), @("100", $gpu8, "Accurate"), @("25", $gpu8, "Mini"),
                     @("Auto", @{ Name = "GTX 1650"; Total = 4; Free = 3.5; Driver = 581; Cap = 7.5 }, "Lite"),
                     @("Auto", @{ Name = "RTX 3060 Laptop"; Total = 6; Free = 5.6; Driver = 581; Cap = 8.6 }, "Fast"),
-                    @("Auto", @{ Name = "RTX 4060"; Total = 8; Free = 1; Driver = 581; Cap = 8.9 }, "CPU"), @("Auto", $null, "CPU"))) {
+                    @("Auto", @{ Name = "RTX 4060"; Total = 8; Free = 2.1; Driver = 581; Cap = 8.9 }, "Mini"),
+                    @("Auto", @{ Name = "RTX 4060"; Total = 8; Free = 1.9; Driver = 581; Cap = 8.9 }, "CPU"), @("Auto", $null, "CPU"))) {
     $got = Pick-Mode $case[0] $case[1]
     if ($got -ne $case[2]) { Fail "mode for $($case[0]) on $($case[1].Name): $got" }
 }
@@ -64,26 +65,42 @@ $script:otherGpu = "AMD Radeon 780M Graphics"
 foreach ($g in $null, @{ Name = "GTX 960"; Total = 4; Free = 4; Driver = 581; Cap = 5.2 }, @{ Name = "GTX 1060"; Total = 6; Free = 6; Driver = 472; Cap = 6.1 }) {
     if ((Gpu-Problem $g) -notmatch "run on the AMD Radeon 780M Graphics \(AMD/Intel mode\)") { Fail "problem for $($g.Name) beside an AMD card: $(Gpu-Problem $g)" }
 }
-foreach ($case in @(@("Auto", $null, "AMD/Intel"), @("Auto", $gpu8, "Balanced"), @("25", $gpu8, "CPU"))) {
+foreach ($case in @(@("Auto", $null, "AMD/Intel"), @("Auto", $gpu8, "Balanced"), @("25", $gpu8, "Mini"))) {
     $got = Pick-Mode $case[0] $case[1]
     if ($got -ne $case[2]) { Fail "mode for $($case[0]) on $($case[1].Name) beside an AMD card: $got" }
 }
 $script:otherGpu = $null
-# Auto's step-down (a line slower than $slowMs) goes one mode down, and not from Lite, CPU or AMD/Intel: below them
-# there is no mode to go to, so it would restart the same mode again and again
+# Auto's step-down goes one mode down: for a line slower than $slowMs not from Lite or Mini, for a full graphics card
+# (three checks in a row) also from those, and never from CPU or AMD/Intel, where it would restart the same mode again
+# and again. Each case: the mode, the next one when slow, the next one when full
 $script:budget = "Auto"
-foreach ($case in @(@("Fast", "Lite"), @("Lite", $null), @("CPU", $null), @("AMD/Intel", $null))) {
+foreach ($case in @(@("Fast", "Lite", "Lite"), @("Lite", $null, "Mini"), @("Mini", $null, "CPU"), @("CPU", $null, $null), @("AMD/Intel", $null, $null))) {
     $script:running = $case[0]; $script:restart = $false; $script:ceiling = $null; $script:full = 0
     & { function Get-Gpu { $null }; function Get-Content { "5000" }; function Stop-Captions {}; Check-Auto }
-    if ($script:restart -ne [bool]$case[1] -or $script:ceiling -ne $case[1]) { Fail "Auto step-down from $($case[0]): $script:restart $script:ceiling" }
+    if ($script:restart -ne [bool]$case[1] -or $script:ceiling -ne $case[1]) { Fail "Auto step-down from a slow $($case[0]): $script:restart $script:ceiling" }
+    $script:restart = $false; $script:ceiling = $null; $script:full = 0
+    & { function Get-Gpu { @{ Free = 0.1 } }; function Get-Content { "300" }; function Stop-Captions {}; function Test-Path { $true }; Check-Auto; Check-Auto
+        if ($script:restart) { Fail "Auto step-down from $($case[0]) after two checks" }; Check-Auto }
+    if ($script:restart -ne [bool]$case[2] -or $script:ceiling -ne $case[2]) { Fail "Auto step-down from $($case[0]) on a full card: $script:restart $script:ceiling" }
 }
+# Mini stays while CPU mode's Whisper isn't downloaded, and a check that finds room starts the count again
+$script:running = "Mini"; $script:restart = $false; $script:ceiling = $null; $script:full = 0
+& { function Get-Gpu { @{ Free = 0.1 } }; function Get-Content { "300" }; function Stop-Captions {}
+    function Test-Path { if ("$args" -notlike "*whisper\small-ct2-fp16\model.bin") { Fail "Auto step-down looks for $args" }; $false }
+    foreach ($i in 1..4) { Check-Auto } }
+if ($script:restart -or $script:ceiling) { Fail "Auto step-down from Mini to a mode that isn't downloaded" }
+$script:running = "Fast"; $script:full = 0
+& { function Get-Gpu { @{ Free = $free } }; function Get-Content { "300" }; function Stop-Captions {}; foreach ($free in 0.1, 0.1, 0.3, 0.1) { Check-Auto } }
+if ($script:restart) { Fail "Auto step-down without three full checks in a row" }
+# the mode after a step-down: not above the ceiling, however much is free
+foreach ($m in "Mini", "CPU") { $script:ceiling = $m; if ((Pick-Mode "Auto" $gpu8) -ne $m) { Fail "mode after a step-down to ${m}: $(Pick-Mode "Auto" $gpu8)" } }
 $script:ceiling = $null
 "AMD/Intel mode ok"
 
 # Whisper's precision: float16 math only where CTranslate2 runs it (7.0+); int8 on the processor, a GTX 10 and a
 # driver too old to report the compute capability (CTranslate2 would refuse float16 there, not fall back)
 foreach ($case in @(@("Balanced", $gpu8, "int8_float16"), @("Lite", @{ Cap = 7.5 }, "int8_float16"), @("Lite", @{ Cap = 7.0 }, "int8_float16"),
-                    @("Lite", @{ Cap = 6.1 }, "int8"), @("Lite", @{ Cap = $null }, "int8"), @("CPU", $gpu8, "int8"), @("CPU", $null, "int8"))) {
+                    @("Lite", @{ Cap = 6.1 }, "int8"), @("Lite", @{ Cap = $null }, "int8"), @("Mini", $gpu8, "int8_float16"), @("CPU", $gpu8, "int8"), @("CPU", $null, "int8"))) {
     $got = Whisper-Precision $case[0] $case[1]
     if ($got -ne $case[2]) { Fail "precision for $($case[0]) at $($case[1].Cap): $got" }
 }
@@ -203,6 +220,12 @@ foreach ($p in Get-ChildItem -LiteralPath "$PSScriptRoot\..\app\Profiles" -Filte
     $cpuThreads = & { function Get-CimInstance { [pscustomobject]@{ NumberOfCores = 6 } }; Invoke-Expression $threads.Extent.Text; $cpuThreads }
     if ($cpuThreads -ne $(if ($profileName -in "cpu", "vulkan") { 6 } else { 0 })) { Fail "$($p.Name) Whisper CPU threads: $cpuThreads" }
 }
+# Mini: Whisper on the graphics card, the translator on the processor (without that line it needs Lite's memory)
+$mini = [IO.File]::ReadAllText("$PSScriptRoot\..\app\Profiles\mini.yaml")
+if ($mini -notmatch '(?m)^ai_device: cuda\r?$' -or $mini -notmatch 'plugin_translation_fast_device:\s+type: select\s+value: cpu\s') { Fail "Mini's devices" }
+# the problem report's mode list takes every mode the app can fill in
+$form = [IO.File]::ReadAllText("$PSScriptRoot\..\.github\ISSUE_TEMPLATE\bug_report.yml")
+foreach ($m in $modes.Keys) { if ($m -ne "AMD/Intel" -and $form -notmatch "options: \[Auto,.* $m,") { Fail "$m isn't in the problem report's mode list" } }
 "download lists ok"
 
 # captions.ps1's downloads, from local files: a pinned single file is put in place only once its size and SHA-256
