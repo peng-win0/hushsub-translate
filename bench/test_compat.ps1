@@ -5,7 +5,7 @@
 # it stops restarting an engine that keeps crashing.
 # usage: powershell -File bench/test_compat.ps1
 $ast = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\CaptionsApp.ps1", [ref]$null, [ref]$null)
-foreach ($name in "Get-Gpu", "Other-Gpu", "Gpu-Problem", "Pick-Mode", "Check-Auto", "Whisper-Precision", "Default-Browser", "Resolve-Browser", "Caption-Language") {
+foreach ($name in "Get-Gpu", "Other-Gpu", "Gpu-Problem", "Have-Model", "Pick-Mode", "Check-Auto", "Whisper-Precision", "Default-Browser", "Resolve-Browser", "Caption-Language") {
     $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     Invoke-Expression $fn.Extent.Text
 }
@@ -34,8 +34,18 @@ foreach ($case in @(@("Auto", $gpu8, "Balanced"), @("100", $gpu8, "Accurate"), @
                     @("Auto", @{ Name = "RTX 3060 Laptop"; Total = 6; Free = 5.6; Driver = 581; Cap = 8.6 }, "Fast"),
                     @("Auto", @{ Name = "RTX 4060"; Total = 8; Free = 2.1; Driver = 581; Cap = 8.9 }, "Mini"),
                     @("Auto", @{ Name = "RTX 4060"; Total = 8; Free = 1.9; Driver = 581; Cap = 8.9 }, "CPU"), @("Auto", $null, "CPU"))) {
-    $got = Pick-Mode $case[0] $case[1]
+    $got = & { function Test-Path { $true }; Pick-Mode $case[0] $case[1] }
     if ($got -ne $case[2]) { Fail "mode for $($case[0]) on $($case[1].Name): $got" }
+}
+# CPU mode's Whisper not downloaded, Mini's models here: Mini if it just fits (also with what our running engine holds).
+# Each case: GPU use, GB free, GB our engine holds, the models here, the mode
+foreach ($case in @(@("Auto", 1.9, 0, "turbo nllb", "Mini"), @("Auto", 0.2, 1.7, "turbo nllb", "Mini"), @("Auto", 1.6, 0, "turbo nllb", "CPU"),
+                    @("Auto", 1.9, 0, "turbo nllb small", "CPU"), @("Auto", 1.9, 0, "nllb", "CPU"), @("Auto", 1.9, 0, "turbo", "CPU"),
+                    @("20", 1.9, 0, "turbo nllb", "CPU"))) {
+    $got = & { function Test-Path { $case[3] -match $(if ("$args" -like "*.cache\whisper\small-ct2-fp16\model.bin") { "small" } elseif ("$args" -like "*.cache\whisper\large-v3-turbo-ct2-fp16\model.bin") { "turbo" }
+                                                      elseif ("$args" -like "*.cache\nllb200_ct2\small\model.bin") { "nllb" } else { "no such model" }) }
+               Pick-Mode $case[0] @{ Name = "RTX 4060"; Total = 8; Free = $case[1]; Driver = 581; Cap = 8.9 } $case[2] }
+    if ($got -ne $case[4]) { Fail "mode for $($case[0]) with $($case[1]) + $($case[2]) GB free and $($case[3]): $got" }
 }
 foreach ($g in $null, @{ Name = "GTX 960"; Total = 4; Free = 4; Driver = 581; Cap = 5.2 }, @{ Name = "GTX 1060"; Total = 6; Free = 6; Driver = 472; Cap = 6.1 }) {
     if ((Gpu-Problem $g) -notmatch "processor") { Fail "problem for $($g.Name): $(Gpu-Problem $g)" }
@@ -66,7 +76,7 @@ foreach ($g in $null, @{ Name = "GTX 960"; Total = 4; Free = 4; Driver = 581; Ca
     if ((Gpu-Problem $g) -notmatch "run on the AMD Radeon 780M Graphics \(AMD/Intel mode\)") { Fail "problem for $($g.Name) beside an AMD card: $(Gpu-Problem $g)" }
 }
 foreach ($case in @(@("Auto", $null, "AMD/Intel"), @("Auto", $gpu8, "Balanced"), @("25", $gpu8, "Mini"))) {
-    $got = Pick-Mode $case[0] $case[1]
+    $got = & { function Test-Path { $true }; Pick-Mode $case[0] $case[1] }
     if ($got -ne $case[2]) { Fail "mode for $($case[0]) on $($case[1].Name) beside an AMD card: $got" }
 }
 $script:otherGpu = $null
@@ -93,7 +103,11 @@ $script:running = "Fast"; $script:full = 0
 & { function Get-Gpu { @{ Free = $free } }; function Get-Content { "300" }; function Stop-Captions {}; foreach ($free in 0.1, 0.1, 0.3, 0.1) { Check-Auto } }
 if ($script:restart) { Fail "Auto step-down without three full checks in a row" }
 # the mode after a step-down: not above the ceiling, however much is free
-foreach ($m in "Mini", "CPU") { $script:ceiling = $m; if ((Pick-Mode "Auto" $gpu8) -ne $m) { Fail "mode after a step-down to ${m}: $(Pick-Mode "Auto" $gpu8)" } }
+foreach ($m in "Mini", "CPU") {
+    $script:ceiling = $m
+    $got = & { function Test-Path { $true }; Pick-Mode "Auto" $gpu8 }
+    if ($got -ne $m) { Fail "mode after a step-down to ${m}: $got" }
+}
 $script:ceiling = $null
 "AMD/Intel mode ok"
 

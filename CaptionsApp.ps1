@@ -169,6 +169,7 @@ function Engine-Installed { (Test-Path -LiteralPath "audioWhisper\audioWhisper.e
 $script:installer = if (-not (Engine-Installed)) { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
     Where-Object { "$($_.CommandLine)".Contains("$PSScriptRoot\app\install.ps1") } | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Select-Object -First 1 }
 
+function Have-Model($name) { Test-Path -LiteralPath ".cache\$($models[$name].Done)" }
 function Model-Items($name) { $models[$name].Paths | ForEach-Object { Get-Item -Path ".cache\$_" -Force -ErrorAction SilentlyContinue } }
 
 function Stop-Install {
@@ -245,9 +246,15 @@ function Pick-Mode($b, $gpu, $extraFreeGB = 0) {
     $limit = [Math]::Min([double]$budgetGB, $gpu.Free + $extraFreeGB - $headroomGB)
     $allowed = -not $script:ceiling
     foreach ($m in $modes.Keys) {
+        if ($m -eq "CPU") { break }
         if ($m -eq $script:ceiling) { $allowed = $true }
         if ($allowed -and $modes[$m].GB -le $limit -and -not ($b -eq "Auto" -and $m -eq "Accurate")) { return $m }
     }
+    # Mini fits, only without the spare memory: better than CPU mode when that would first download its Whisper (445 MB,
+    # maybe in the middle of a game)
+    $mini = $modes["Mini"].GB
+    if ($mini -le $budgetGB -and $mini -le $gpu.Free + $extraFreeGB -and -not (Have-Model "Speech recognition, small") -and
+        (Have-Model "Speech recognition (Whisper)") -and (Have-Model "NLLB-600M translation")) { return "Mini" }
     "CPU"  # not even Mini fits (an AMD/Intel card beside a usable NVIDIA one isn't tried)
 }
 
@@ -332,7 +339,7 @@ function Check-Auto {
     $names = @($modes.Keys)
     $next = $names[$names.IndexOf($script:running) + 1]
     # no 445 MB download in the middle of a game: CPU mode only when its Whisper is here already
-    if ($next -eq "CPU" -and -not (Test-Path -LiteralPath ".cache\$($models["Speech recognition, small"].Done)")) { return }
+    if ($next -eq "CPU" -and -not (Have-Model "Speech recognition, small")) { return }
     $script:ceiling = $next
     $script:note = "Auto stepped down: $why."
     $script:full = 0
