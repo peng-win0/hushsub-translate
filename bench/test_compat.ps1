@@ -76,7 +76,7 @@ foreach ($g in $null, @{ Name = "GTX 960"; Total = 4; Free = 4; Driver = 581; Ca
     if ((Gpu-Problem $g) -notmatch "run on the AMD Radeon 780M Graphics \(AMD/Intel mode\)") { Fail "problem for $($g.Name) beside an AMD card: $(Gpu-Problem $g)" }
 }
 foreach ($case in @(@("Auto", $null, "AMD/Intel"), @("Auto", $gpu8, "Balanced"), @("25", $gpu8, "Mini"))) {
-    $got = Pick-Mode $case[0] $case[1]
+    $got = & { function Test-Path { $true }; Pick-Mode $case[0] $case[1] }
     if ($got -ne $case[2]) { Fail "mode for $($case[0]) on $($case[1].Name) beside an AMD card: $got" }
 }
 $script:otherGpu = $null
@@ -103,7 +103,11 @@ $script:running = "Fast"; $script:full = 0
 & { function Get-Gpu { @{ Free = $free } }; function Get-Content { "300" }; function Stop-Captions {}; foreach ($free in 0.1, 0.1, 0.3, 0.1) { Check-Auto } }
 if ($script:restart) { Fail "Auto step-down without three full checks in a row" }
 # the mode after a step-down: not above the ceiling, however much is free
-foreach ($m in "Mini", "CPU") { $script:ceiling = $m; if ((Pick-Mode "Auto" $gpu8) -ne $m) { Fail "mode after a step-down to ${m}: $(Pick-Mode "Auto" $gpu8)" } }
+foreach ($m in "Mini", "CPU") {
+    $script:ceiling = $m
+    $got = & { function Test-Path { $true }; Pick-Mode "Auto" $gpu8 }
+    if ($got -ne $m) { Fail "mode after a step-down to ${m}: $got" }
+}
 $script:ceiling = $null
 "AMD/Intel mode ok"
 
